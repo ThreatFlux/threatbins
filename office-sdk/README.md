@@ -22,11 +22,11 @@ A Rust SDK for creating and parsing Microsoft Office compressed formats (DOCX, X
 
 ## Installation
 
-Add this to your `Cargo.toml`:
+Choose a published `office-sdk-vX.Y.Z` tag from the [GitHub releases](https://github.com/ThreatFlux/threatbins/releases) and use it in your `Cargo.toml`.
 
 ```toml
 [dependencies]
-office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-v0.5.1" }
+office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-vX.Y.Z" }
 ```
 
 Version 0.6 upgrades the public PDF color type returned by
