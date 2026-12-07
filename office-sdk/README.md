@@ -22,12 +22,17 @@ A Rust SDK for creating and parsing Microsoft Office compressed formats (DOCX, X
 
 ## Installation
 
-Add this to your `Cargo.toml`:
+Choose a published `office-sdk-vX.Y.Z` tag from the [GitHub releases](https://github.com/ThreatFlux/threatbins/releases) and use it in your `Cargo.toml`.
 
 ```toml
 [dependencies]
-office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-v0.5.1" }
+office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-vX.Y.Z" }
 ```
+
+Version 0.6 upgrades the public PDF color type returned by
+`pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.13.
+Consumers that use this type directly should upgrade their printpdf dependency
+to 0.13 alongside the SDK.
 
 Version 0.5 adds the opt-in `section_first_v1` report template for schema-1
 documents. See the [report template guide](docs/report-rendering.md).

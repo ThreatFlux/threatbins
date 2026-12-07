@@ -42,7 +42,7 @@ def main():
         )
         command = [
             "cargo",
-            "+1.100.0",
+            "+1.100.1",
             "test",
             "--manifest-path",
             str(checkout / "office-sdk/Cargo.toml"),
