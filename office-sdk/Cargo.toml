@@ -1,6 +1,6 @@
 [package]
 name = "office-sdk"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.98.0"
 authors = ["ThreatFlux Team"]
@@ -10,6 +10,20 @@ repository = "https://github.com/ThreatFlux/threatbins"
 readme = "README.md"
 keywords = ["office", "docx", "xlsx", "pptx", "pdf"]
 categories = ["parser-implementations", "encoding"]
+# Allowlist the published crate so local build outputs (such as the stray
+# cpp-sdk objects) and scratch Markdown never reach crates.io.
+include = [
+    "/src/**/*.rs",
+    "/assets/fonts/**",
+    "/examples/**/*.rs",
+    "/tests/**/*.rs",
+    "/tests/fixtures/**",
+    "/docs/**/*.md",
+    "/README.md",
+    "/CLI_USAGE.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
 
 [features]
 default = ["full"]

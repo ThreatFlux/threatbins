@@ -192,7 +192,7 @@ jobs:
           if jq -e --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref)' refs.json >/dev/null; then
             [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$SOURCE_SHA" ]]
           fi
-          printf 'Source commit: %s\n\nVerified by Rust CI, including all-feature tests, package audits, MSRV and report interoperability.\n\nInstall from this immutable Git tag; this release does not claim publication to crates.io.\n' "$SOURCE_SHA" > release-notes.txt
+          printf 'Source commit: %s\n\nVerified by Rust CI, including all-feature tests, package audits, MSRV and report interoperability.\n\nThe crates-io job publishes this same verified package to crates.io as office-sdk %s.\n' "$SOURCE_SHA" "$VERSION" > release-notes.txt
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets > release.json 2>/dev/null; then
             draft=$(jq -r .isDraft release.json)
             if [[ "$draft" == true ]]; then
@@ -216,3 +216,146 @@ jobs:
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "office-sdk-$VERSION.crate" \
             --pattern "office-sdk-$VERSION.crate.sha256" --dir verify-release
           verify_package verify-release
+
+  crates-io:
+    name: Publish the released SDK package to crates.io
+    needs: [source, package, publish]
+    # Also runs when an unchanged version reuses its GitHub release, so a
+    # crates.io publication that failed or awaited bootstrap resumes idempotently.
+    if: >-
+      !cancelled() &&
+      needs.source.outputs.current == 'true' &&
+      needs.package.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: crates-io
+    permissions:
+      contents: read # Read the verified GitHub release.
+      id-token: write # Exchange the GitHub OIDC token for a crates.io Trusted Publishing token.
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      INDEX_URL: https://index.crates.io/of/fi/office-sdk
+      USER_AGENT: threatbins-release (+https://github.com/ThreatFlux/threatbins)
+    steps:
+      - name: Locate the published GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="office-sdk-v$VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft > "$RUNNER_TEMP/release.json" \
+            || [[ "$(jq -r .isDraft "$RUNNER_TEMP/release.json")" != false ]]; then
+            echo "::notice::GitHub release $tag is not published; the run that publishes it owns crates.io publication"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          source=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          { echo "ready=true"; echo "tag=$tag"; echo "source=$source"; } >> "$GITHUB_OUTPUT"
+      - name: Checkout the released source
+        if: steps.release.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.source }}
+          persist-credentials: false
+      - name: Verify the release assets and compare with crates.io
+        id: plan
+        if: steps.release.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          SOURCE_SHA: ${{ steps.release.outputs.source }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          released="$RUNNER_TEMP/released"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "office-sdk-$VERSION.crate" \
+            --pattern "office-sdk-$VERSION.crate.sha256" --dir "$released"
+          checksum=$(python3 scripts/office_release.py verify --directory "$released" --version "$VERSION" --source "$SOURCE_SHA")
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          status=$(curl -sS --retry 3 -A "$USER_AGENT" -o "$RUNNER_TEMP/index.jsonl" -w '%{http_code}' "$INDEX_URL")
+          case "$status" in
+            200) exists=true ;;
+            404) exists=false; : > "$RUNNER_TEMP/index.jsonl" ;;
+            *) echo "::error::crates.io index returned HTTP $status"; exit 1 ;;
+          esac
+          published=$(jq -r --arg v "$VERSION" 'select(.vers == $v) | .cksum' "$RUNNER_TEMP/index.jsonl")
+          if [[ -n "$published" ]]; then
+            if [[ "$published" != "$checksum" ]]; then
+              echo "::error::crates.io office-sdk $VERSION ($published) differs from the GitHub release package ($checksum)"
+              exit 1
+            fi
+            echo "office-sdk $VERSION is already on crates.io with the release checksum $checksum" >> "$GITHUB_STEP_SUMMARY"
+            publish=false
+          else
+            publish=true
+          fi
+          { echo "checksum=$checksum"; echo "exists=$exists"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+      - name: Install the release compiler
+        if: steps.plan.outputs.publish == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.1
+      - name: Install native package dependencies
+        if: steps.plan.outputs.publish == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+      - name: Rebuild the package and bind it to the release bytes
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          CHECKSUM: ${{ steps.plan.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          cargo package --manifest-path office-sdk/Cargo.toml --all-features --locked
+          actual=$(sha256sum "office-sdk/target/package/office-sdk-$VERSION.crate" | cut -d' ' -f1)
+          if [[ "$actual" != "$CHECKSUM" ]]; then
+            echo "::error::rebuilt package $actual does not match the GitHub release package $CHECKSUM"
+            exit 1
+          fi
+      - name: Select crates.io credentials
+        id: credentials
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CRATE_EXISTS: ${{ steps.plan.outputs.exists }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BOOTSTRAP_TOKEN" ]]; then
+            echo "::warning::Publishing with the bootstrap CARGO_REGISTRY_TOKEN secret; configure crates.io Trusted Publishing, then delete the secret and revoke the token"
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$CRATE_EXISTS" != true ]]; then
+            echo "::error::office-sdk is not on crates.io yet and Trusted Publishing needs an existing crate; add a publish-new CARGO_REGISTRY_TOKEN secret to the crates-io environment (see README) and re-run"
+            exit 1
+          else
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Authenticate with crates.io Trusted Publishing
+        id: auth
+        if: steps.credentials.outputs.bootstrap == 'false'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish to crates.io
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --manifest-path office-sdk/Cargo.toml --locked --no-verify
+      - name: Verify the crates.io index checksum
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          CHECKSUM: ${{ steps.plan.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          published=""
+          for _ in $(seq 1 30); do
+            if curl -fsS -A "$USER_AGENT" -H 'Cache-Control: no-cache' -o "$RUNNER_TEMP/index.jsonl" "$INDEX_URL"; then
+              published=$(jq -r --arg v "$VERSION" 'select(.vers == $v) | .cksum' "$RUNNER_TEMP/index.jsonl")
+            fi
+            [[ -n "$published" ]] && break
+            sleep 10
+          done
+          if [[ "$published" != "$CHECKSUM" ]]; then
+            echo "::error::crates.io index checksum '${published:-missing}' does not match the release package $CHECKSUM"
+            exit 1
+          fi
+          echo "Published office-sdk $VERSION to crates.io with the release checksum $CHECKSUM" >> "$GITHUB_STEP_SUMMARY"

@@ -22,12 +22,23 @@ A Rust SDK for creating and parsing Microsoft Office compressed formats (DOCX, X
 
 ## Installation
 
-Choose a published `office-sdk-vX.Y.Z` tag from the [GitHub releases](https://github.com/ThreatFlux/threatbins/releases) and use it in your `Cargo.toml`.
+Starting with 0.6.1 the SDK is published to [crates.io](https://crates.io/crates/office-sdk).
 
 ```toml
 [dependencies]
-office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-vX.Y.Z" }
+office-sdk = "0.6"
 ```
+
+Consumers that only need the serializable report model (no renderers, CLI or
+API server dependencies) can opt out of the default `full` feature:
+
+```toml
+[dependencies]
+office-sdk = { version = "0.6", default-features = false, features = ["report-model"] }
+```
+
+Releases before 0.6.1 were only distributed as `office-sdk-vX.Y.Z` Git tags from
+the [GitHub releases](https://github.com/ThreatFlux/threatbins/releases).
 
 Version 0.6 upgrades the public PDF color type returned by
 `pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.13.
@@ -44,8 +55,10 @@ before updating consumers from 0.3.
 The repository publishes immutable GitHub releases after the matching `main`
 commit passes Rust CI, including the report interoperability checks. Each
 `office-sdk-vX.Y.Z` release includes the Cargo source package and its SHA256
-checksum. The SDK is distributed from this Git repository; a repository version
-does not imply a crates.io publication.
+checksum. The release workflow then publishes the same source package to
+crates.io and verifies that the crates.io index checksum equals the GitHub
+release checksum. See [Publishing to crates.io](https://github.com/ThreatFlux/threatbins#publishing-office-sdk-to-cratesio)
+for the one-time setup.
 
 Version 0.3 updates mail-parser to stable 1.0 and the PDF and ZIP libraries to
 their current stable APIs. Its minimum Rust version is 1.98.0, as required by

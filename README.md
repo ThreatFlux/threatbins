@@ -110,6 +110,44 @@ cargo test -- --nocapture
 cargo doc --open
 ```
 
+## Publishing office-sdk to crates.io
+
+`.github/workflows/release.yml` runs after a successful `Rust CI` push to `main`.
+It packages `office-sdk`, creates the immutable `office-sdk-vX.Y.Z` GitHub
+release with the `.crate` and its SHA256 receipt, and then its `crates-io` job
+publishes that same source package to [crates.io](https://crates.io/crates/office-sdk):
+
+- The job runs in the `crates-io` GitHub environment and only after the GitHub
+  release exists and its assets verify.
+- It rebuilds the package from the released commit and refuses to publish unless
+  the bytes match the release checksum; after publishing it waits for the
+  crates.io index and checks that the index checksum matches too.
+- It is idempotent: a version already on crates.io with the same checksum is a
+  no-op, while a different checksum fails the run.
+- It authenticates with crates.io
+  [Trusted Publishing](https://crates.io/docs/trusted-publishing) (GitHub OIDC
+  via `rust-lang/crates-io-auth-action`), so no long-lived token is stored.
+
+### One-time bootstrap
+
+Trusted Publishing can only be configured for a crate that already exists, so
+the very first publication uses a temporary API token:
+
+1. On crates.io (Account Settings -> API Tokens) create a token with only the
+   `publish-new` scope, restricted to the crate name `office-sdk`, with a short
+   expiry.
+2. In this repository (Settings -> Environments -> `crates-io`) add it as the
+   environment secret `CARGO_REGISTRY_TOKEN`. Keep the environment's deployment
+   branches limited to `main`.
+3. Re-run the latest `Release Office SDK` workflow run (or merge the next `main`
+   change); the `crates-io` job publishes the current version with the token.
+4. On crates.io open `office-sdk` -> Settings -> Trusted Publishing and add a
+   GitHub publisher: owner `ThreatFlux`, repository `threatbins`, workflow
+   `release.yml`, environment `crates-io`.
+5. Delete the `CARGO_REGISTRY_TOKEN` environment secret and revoke the token on
+   crates.io. Later releases authenticate only through Trusted Publishing; the
+   job warns while the bootstrap secret is still present.
+
 ## API Endpoints
 
 The API server provides the following endpoints:
@@ -136,7 +174,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+The Office SDK is dual-licensed under MIT OR Apache-2.0; see
+[office-sdk/LICENSE-MIT](office-sdk/LICENSE-MIT) and
+[office-sdk/LICENSE-APACHE](office-sdk/LICENSE-APACHE).
 
 ## Support
 
