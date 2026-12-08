@@ -44,6 +44,11 @@ threatbins/
 
 ### Installation
 
+Add the SDK to a Rust project with `cargo add office-sdk`. Install the CLI
+with `cargo install office-sdk --locked --bin office-cli`.
+
+To build from a checkout:
+
 ```bash
 # Clone the repository
 git clone git@github.com:ThreatFlux/threatbins.git
@@ -109,6 +114,16 @@ cargo test -- --nocapture
 ```bash
 cargo doc --open
 ```
+
+### SDK releases
+
+Changes inside `office-sdk/` require a new package version. After Rust CI passes
+on `main`, the release workflow verifies and uploads the versioned `.crate` to
+GitHub. It then dispatches `publish-crates-io.yml` on `main` to publish the same
+package to [crates.io](https://crates.io/crates/office-sdk). A maintainer can
+rerun that workflow for an existing GitHub release, passing its package version.
+It verifies the registry checksum and skips an upload if the version is already
+published.
 
 ## API Endpoints
 

@@ -192,7 +192,7 @@ jobs:
           if jq -e --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref)' refs.json >/dev/null; then
             [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$SOURCE_SHA" ]]
           fi
-          printf 'Source commit: %s\n\nVerified by Rust CI, including all-feature tests, package audits, MSRV and report interoperability.\n\nInstall from this immutable Git tag; this release does not claim publication to crates.io.\n' "$SOURCE_SHA" > release-notes.txt
+          printf 'Source commit: %s\n\nVerified by Rust CI, including all-feature tests, package audits, MSRV and report interoperability.\n\nRegistry publication is tracked separately in [Publish Office SDK to crates.io](https://github.com/%s/actions/workflows/publish-crates-io.yml).\n' "$SOURCE_SHA" "$GITHUB_REPOSITORY" > release-notes.txt
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets > release.json 2>/dev/null; then
             draft=$(jq -r .isDraft release.json)
             if [[ "$draft" == true ]]; then
@@ -216,3 +216,28 @@ jobs:
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "office-sdk-$VERSION.crate" \
             --pattern "office-sdk-$VERSION.crate.sha256" --dir verify-release
           verify_package verify-release
+
+  dispatch-crates-io:
+    name: Queue crates.io publication for the verified GitHub release
+    needs: [source, package, publish]
+    if: >-
+      !cancelled() && needs.source.outputs.current == 'true' &&
+      needs.package.result == 'success' &&
+      (needs.publish.result == 'success' || needs.package.outputs.reuse == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the trusted publisher from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$SOURCE_SHA" == "$main_sha" ]]; then
+            gh workflow run publish-crates-io.yml --repo "$GITHUB_REPOSITORY" --ref main -f "version=$VERSION"
+          fi
