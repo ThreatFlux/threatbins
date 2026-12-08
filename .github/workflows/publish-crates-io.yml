@@ -1,0 +1,133 @@
+name: Publish Office SDK to crates.io
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version from a published Office SDK GitHub release (for example 0.6.0)
+        required: true
+        type: string
+      verify-identity:
+        description: Test Trusted Publishing authentication for an already published version
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-office-sdk-crates-io
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  publish:
+    name: Publish the verified Office SDK package
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      CARGO_HTTP_USER_AGENT: ThreatFlux/threatbins (https://github.com/ThreatFlux/threatbins)
+    steps:
+      - name: Resolve the GitHub release and check crates.io
+        id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="office-sdk-v$VERSION"
+          archive="office-sdk-$VERSION.crate"
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          digest=$(jq -er --arg archive "$archive" '
+            select(.draft == false and .prerelease == false) |
+            .assets[] | select(.name == $archive and .state == "uploaded") | .digest
+          ' <<< "$release")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          checksum=${digest#sha256:}
+          source=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+
+          api=https://crates.io/api/v1/crates/office-sdk
+          status=$(curl --silent --show-error --retry 3 --user-agent "$CARGO_HTTP_USER_AGENT" \
+            --output "$RUNNER_TEMP/registry-version.json" --write-out '%{http_code}' "$api/$VERSION")
+          case "$status" in
+            200)
+              jq -e --arg checksum "$checksum" '.version.checksum == $checksum' "$RUNNER_TEMP/registry-version.json"
+              state=published
+              ;;
+            404)
+              status=$(curl --silent --show-error --retry 3 --user-agent "$CARGO_HTTP_USER_AGENT" \
+                --output /dev/null --write-out '%{http_code}' "$api")
+              case "$status" in
+                200) state=trusted ;;
+                404)
+                  [[ "$VERSION" == 0.6.0 ]]
+                  state=bootstrap
+                  ;;
+                *) echo "::error::crates.io crate lookup returned HTTP $status"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::crates.io version lookup returned HTTP $status"; exit 1 ;;
+          esac
+
+          {
+            echo "source=$source"
+            echo "checksum=$checksum"
+            echo "state=$state"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the exact published tag commit
+        if: steps.registry.outputs.state != 'published'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.registry.outputs.source }}
+          persist-credentials: false
+
+      - name: Match the package bytes against the verified release
+        if: steps.registry.outputs.state != 'published'
+        env:
+          EXPECTED_SHA: ${{ steps.registry.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          # Cargo installs the compiler pinned at the release tag via rust-toolchain.toml.
+          cargo package --manifest-path office-sdk/Cargo.toml --locked --all-features --no-verify
+          echo "$EXPECTED_SHA  office-sdk/target/package/office-sdk-$VERSION.crate" | sha256sum --check
+
+      - name: Exchange GitHub identity for a short-lived crates.io token
+        if: steps.registry.outputs.state == 'trusted' || (steps.registry.outputs.state == 'published' && inputs.verify-identity)
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish the first version with the scoped bootstrap token
+        if: steps.registry.outputs.state == 'bootstrap'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::Set the crates-io environment's scoped bootstrap secret for the first release"
+            exit 1
+          fi
+          # The package was compiled and verified before its GitHub release.
+          cargo publish --manifest-path office-sdk/Cargo.toml --locked --all-features --no-verify
+
+      - name: Publish with Trusted Publishing
+        if: steps.registry.outputs.state == 'trusted'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
+        run: cargo publish --manifest-path office-sdk/Cargo.toml --locked --all-features --no-verify
+
+      - name: Verify the registry checksum
+        if: steps.registry.outputs.state != 'published'
+        env:
+          EXPECTED_SHA: ${{ steps.registry.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --user-agent "$CARGO_HTTP_USER_AGENT" \
+            "https://crates.io/api/v1/crates/office-sdk/$VERSION" |
+            jq -e --arg checksum "$EXPECTED_SHA" '.version.checksum == $checksum'
