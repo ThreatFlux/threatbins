@@ -13,9 +13,9 @@
       },
       "System.IO.Packaging": {
         "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "OGuoYphprhaXgQgzsCgLVpTn8STkTxFmf1Rv/2zkMMFsz1AsB4pYdUgDS2xAsByA2w3rsOphnaR12xJE3pUWeg=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "qYhzLuNAj2RyN687qLYCPCQ+HJ/LhCKIuJzIyJ+I7jBNnRgMQ8aRrUU1h+timUb+55BiO5SEWDkf+L1VT9j9aQ=="
       },
       "DocumentFormat.OpenXml.Framework": {
         "type": "Transitive",
