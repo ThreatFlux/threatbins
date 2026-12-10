@@ -20,7 +20,7 @@ full = ["report", "image/default", "dep:serde-xml-rs", "dep:anyhow", "dep:pulldo
 [dependencies]
 zip = { version = "9.9.0", optional = true }
 quick-xml = { version = "0.42.0", optional = true }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde-xml-rs = { version = "0.8.2", optional = true }
 thiserror = "2.0.21"
 anyhow = { version = "1.0.105", optional = true }
@@ -42,7 +42,7 @@ console = { version = "0.16.7", optional = true }
 dialoguer = { version = "0.12.0", optional = true }
 colored = { version = "3.1.1", optional = true }
 dirs = { version = "7.0.0", optional = true }
-lettre = { version = "0.11.25", optional = true }
+lettre = { version = "0.11.26", optional = true }
 mail-parser = { version = "1.0.4", optional = true }
 mime = { version = "0.3.18", optional = true }
 time = { version = "0.3.55", optional = true }
