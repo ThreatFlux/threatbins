@@ -2084,9 +2084,9 @@ dependencies = [
 
 [[package]]
 name = "pdf-writer"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+checksum = "4ebae694e2aa3805ba367e04697e9b41ebe8954ef86ae32b69534f4829899f3d"
 dependencies = [
  "bitflags",
  "itoa",
@@ -3179,9 +3179,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "walkdir"
-version = "3.1.0"
+version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
 dependencies = [
  "cc",
  "libc",
