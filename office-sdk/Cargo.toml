@@ -32,11 +32,11 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 uuid = { version = "1.29.3", features = ["v4"] , optional = true }
 printpdf = { version = "0.13.1", default-features = false , optional = true }
 lopdf = { version = "0.48.0", default-features = false , optional = true }
-pdf-writer = { version = "0.15.0", optional = true }
+pdf-writer = { version = "0.16.0", optional = true }
 md5 = { version = "0.8.1", optional = true }
 clap = { version = "4.6.10", features = ["derive", "color", "suggestions"] , optional = true }
 serde_json = "1.0.157"
-walkdir = { version = "3.0.0", optional = true }
+walkdir = { version = "3.1.1", optional = true }
 indicatif = { version = "0.18.6", optional = true }
 console = { version = "0.16.7", optional = true }
 dialoguer = { version = "0.12.0", optional = true }
