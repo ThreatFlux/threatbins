@@ -29,6 +29,11 @@ Choose a published `office-sdk-vX.Y.Z` tag from the [GitHub releases](https://gi
 office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-vX.Y.Z" }
 ```
 
+Version 0.7 upgrades the public PDF color type returned by
+`pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.14.
+Consumers that use this type directly should upgrade their printpdf dependency
+to 0.14 alongside the SDK.
+
 Version 0.6 upgrades the public PDF color type returned by
 `pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.13.
 Consumers that use this type directly should upgrade their printpdf dependency
