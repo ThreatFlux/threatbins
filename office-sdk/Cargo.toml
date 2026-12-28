@@ -42,11 +42,11 @@ console = { version = "0.16.8", optional = true }
 dialoguer = { version = "0.12.1", optional = true }
 colored = { version = "3.1.1", optional = true }
 dirs = { version = "7.0.0", optional = true }
-lettre = { version = "0.11.26", optional = true }
-mail-parser = { version = "1.1.1", optional = true }
+lettre = { version = "0.11.27", optional = true }
+mail-parser = { version = "1.1.2", optional = true }
 mime = { version = "0.3.18", optional = true }
 time = { version = "0.3.55", optional = true }
-tokio = { version = "1.55.0", features = ["full"] , optional = true }
+tokio = { version = "1.55.1", features = ["full"] , optional = true }
 warp = { version = "0.4.4", features = ["server", "multipart", "websocket"] , optional = true }
 bytes = { version = "1.12.2", optional = true }
 futures-util = { version = "0.3.34", optional = true }
