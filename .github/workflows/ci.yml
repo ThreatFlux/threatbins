@@ -79,7 +79,7 @@ jobs:
           cargo +1.101.0 test --manifest-path office-sdk/Cargo.toml --test report_section_first --no-default-features --features report --locked -- previous_release_artifacts_remain_readable --ignored --exact
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: 11.0.101
       - name: Validate report presentation and embedded workbooks with Microsoft schemas
         run: make validate-pptx
         env:
