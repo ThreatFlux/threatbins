@@ -1,0 +1,139 @@
+# API server reference
+
+`office-api-server` (`office-sdk/src/bin/api-server.rs`) is a sample HTTP
+wrapper around the Office SDK's `FilesAPI`:
+
+```bash
+cd office-sdk
+cargo run --bin office-api-server
+```
+
+It listens on `127.0.0.1:3030`. It has no authentication or rate limiting,
+allows cross-origin requests from any site and keeps generated files in memory
+until it stops. Use it for local trials only.
+
+## Endpoints
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Returns `"OK"` |
+| `GET /formats` | Lists the format names |
+| `POST /documents` | Creates one document from text |
+| `POST /batch` | Creates several documents |
+| `POST /convert` | Converts an uploaded document |
+| `GET /download/<id>` | Downloads a generated file |
+| `GET /stats` | Reports `FilesAPI` storage. The server does not store its files there, so the counts stay at zero |
+
+Format names are case-sensitive: `Docx`, `Xlsx`, `Pptx`, `Pdf`, `Eml` and
+`Markdown`.
+
+Every endpoint except `/download` answers with the same envelope:
+
+```json
+{"success": true, "data": "OK", "error": null}
+```
+
+A document that cannot be created returns HTTP 200 with `"success": false` and a
+message in `error`. A body that does not match the expected JSON returns HTTP 400
+with a plain-text message.
+
+## Create a document
+
+```bash
+curl -X POST http://localhost:3030/documents \
+  -H 'Content-Type: application/json' \
+  -d '{"format": "Pdf", "content": "# Report\n\nBody text"}'
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "filename": "document.pdf",
+    "size": 1405,
+    "format": "Pdf",
+    "mime_type": "application/pdf",
+    "download_url": "/download/79892218-94a7-4622-8e02-a6375c0b2bca"
+  },
+  "error": null
+}
+```
+
+For `Xlsx`, `content` is read as comma-separated rows, but spreadsheet applications
+open the file with an empty sheet; see the SDK's
+[current limits](../office-sdk/README.md#current-limits). For `Pptx`, a line with
+`---` starts a new slide.
+
+Two fields are optional:
+
+- `template`: `business`, `report` or `letter` for `Docx`, and `documentation`,
+  `readme`, `blog` or `notes` for `Markdown`. Other formats ignore it.
+- `metadata`: when present it must contain `keywords`, `created`, `modified` and
+  `properties`. `title`, `author`, `subject`, `description` and
+  `last_modified_by` may be left out. The title also sets the file name.
+
+```json
+{
+  "format": "Pdf",
+  "content": "# Report\n\nBody text",
+  "metadata": {
+    "title": "Quarterly Report",
+    "keywords": [],
+    "created": "2026-01-01T00:00:00Z",
+    "modified": "2026-01-01T00:00:00Z",
+    "properties": {}
+  }
+}
+```
+
+## Create several documents
+
+`data` is a list of the same objects that `/documents` returns. One failure fails
+the whole request. `filename` and `template` are accepted but have no effect.
+
+```bash
+curl -X POST http://localhost:3030/batch \
+  -H 'Content-Type: application/json' \
+  -d '{"requests": [
+        {"format": "Docx", "content": "First document"},
+        {"format": "Pdf", "content": "Second document"}
+      ]}'
+```
+
+## Convert a document
+
+`content` is the source file as an array of byte values, not a string. The
+conversion goes through the document's plain text, so formatting, images and
+tables are not carried over. This converts the Markdown text `# Hi` to PDF:
+
+```bash
+curl -X POST http://localhost:3030/convert \
+  -H 'Content-Type: application/json' \
+  -d '{"content": [35, 32, 72, 105], "source_format": "Markdown", "target_format": "Pdf"}'
+```
+
+## Download a file
+
+Use the `download_url` from the answer:
+
+```bash
+curl http://localhost:3030/download/<id> -o document.pdf
+```
+
+The content type is always `application/octet-stream`. An unknown ID returns
+HTTP 200 with an empty body.
+
+## Other sample servers
+
+These use the same port and a smaller API (`/health`, `/formats`, `/documents`
+and `/download/<id>`) with lowercase format names and optional `title` and
+`author` fields:
+
+| Binary | Output |
+| --- | --- |
+| `simple-api-server` | Real documents |
+| `standalone-api` | Placeholder text; adds `GET /files` |
+| `minimal-api` | Placeholder text; adds `GET /files` |
+
+The `api-test/` crate is a separate mock that also has `/convert`, `/batch` and
+`/stats`.

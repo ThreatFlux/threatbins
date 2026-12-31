@@ -1,20 +1,20 @@
 # Office SDK Demo Document
 
-This is a comprehensive demonstration of the Office SDK CLI capabilities.
+This is a sample input for the Office SDK CLI.
 
 ## Introduction
 
-The Office SDK provides powerful document creation and conversion tools for:
+The Office SDK provides document creation and conversion tools for:
 
 - Microsoft Word (DOCX) documents
 - Excel spreadsheets (XLSX)
 - PowerPoint presentations (PPTX)
-- PDF documents with advanced features
+- PDF documents
 
 ## Key Features
 
 ### Document Creation
-The SDK supports creating professional documents from:
+The SDK supports creating documents from:
 - Markdown files
 - Plain text
 - Structured data
@@ -22,10 +22,8 @@ The SDK supports creating professional documents from:
 
 ### Advanced Capabilities
 Our implementation includes:
-- Rich formatting and styling
-- Interactive forms and annotations
-- Document security and encryption
-- Metadata management
+- Headings, lists, quotes and code blocks
+- Document metadata
 - Multi-format conversion
 
 ## Technical Implementation
@@ -43,4 +41,4 @@ doc.save("output.pdf").unwrap();
 
 ## Conclusion
 
-The Office SDK CLI provides a powerful, easy-to-use interface for professional document creation and conversion workflows.
+The Office SDK CLI provides an interface for document creation and conversion workflows.

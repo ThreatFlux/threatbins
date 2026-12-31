@@ -1,61 +1,41 @@
 # Office SDK
 
-A Rust SDK for creating and parsing Microsoft Office compressed formats (DOCX, XLSX, PPTX, and other OpenXML documents) with full Markdown conversion support.
+[![Crates.io](https://img.shields.io/crates/v/office-sdk.svg)](https://crates.io/crates/office-sdk)
+[![Rust CI](https://github.com/ThreatFlux/threatbins/actions/workflows/ci.yml/badge.svg)](https://github.com/ThreatFlux/threatbins/actions/workflows/ci.yml)
 
-## Features
+A Rust library and CLI that creates and reads DOCX, XLSX, PPTX, PDF and EML files,
+converts Markdown, and renders structured reports to PDF, HTML and PowerPoint.
 
-- ✅ **DOCX Documents** with advanced features:
-  - Images (PNG, JPEG, GIF, BMP) with auto-sizing
-  - Tables with styling, colors, and alignment
-  - VBA macro embedding (for security analysis)
-  - Full metadata management (author, dates, properties)
-  - Page layout control (size, orientation, margins)
-  - Professional formatting and styles
-- ✅ **XLSX Spreadsheets** with full functionality
-- ✅ **PPTX Presentations** with slide management
-- ✅ **Markdown ↔ DOCX conversion** (bidirectional)
-- ✅ Supports Rust 1.98.0 and newer
-- ✅ Memory-efficient ZIP-based implementation
-- ✅ Comprehensive error handling
-- ✅ Type-safe APIs
-- ✅ 90%+ code coverage
+## Contents
+
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Core Concepts](#core-concepts)
+- [Document Types](#document-types)
+- [Current limits](#current-limits)
+- [Structured reports](#structured-reports)
+- [Command line and API server](#command-line-and-api-server)
+- [Examples](#examples)
+- [Upgrading](#upgrading)
+- [Testing](#testing)
+- [License](#license)
 
 ## Installation
 
-Choose a published `office-sdk-vX.Y.Z` tag from the [GitHub releases](https://github.com/ThreatFlux/threatbins/releases) and use it in your `Cargo.toml`.
-
-```toml
-[dependencies]
-office-sdk = { git = "https://github.com/ThreatFlux/threatbins", tag = "office-sdk-vX.Y.Z" }
+```bash
+cargo add office-sdk
 ```
 
-Version 0.7 upgrades the public PDF color type returned by
-`pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.14.
-Consumers that use this type directly should upgrade their printpdf dependency
-to 0.14 alongside the SDK.
+The minimum supported Rust version is 1.98.0.
 
-Version 0.6 upgrades the public PDF color type returned by
-`pdf::Color::to_printpdf_color()` to `printpdf::Color` from printpdf 0.13.
-Consumers that use this type directly should upgrade their printpdf dependency
-to 0.13 alongside the SDK.
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `full` | yes | Every format, `FilesAPI`, the CLI and the API servers |
+| `report` | no | Report renderers and the `pptx` and `xlsx` modules |
+| `report-model` | no | Report types, validation and digest only |
 
-Version 0.5 adds the opt-in `section_first_v1` report template for schema-1
-documents. See the [report template guide](docs/report-rendering.md).
-
-Version 0.4 changes public document and storage dates to the maintained
-`office_sdk::Timestamp` type. See the [timestamp migration guide](docs/maintained-time.md)
-before updating consumers from 0.3.
-
-The repository publishes immutable GitHub releases after the matching `main`
-commit passes Rust CI, including the report interoperability checks. Each
-`office-sdk-vX.Y.Z` release includes the Cargo source package and its SHA256
-checksum. The SDK is distributed from this Git repository; a repository version
-does not imply a crates.io publication.
-
-Version 0.3 updates mail-parser to stable 1.0 and the PDF and ZIP libraries to
-their current stable APIs. Its minimum Rust version is 1.98.0, as required by
-mail-parser. The 0.2.0 source remains covered by a separate Rust 1.95.0
-compatibility job and remains available through its immutable Git revision.
+Services that only render reports can use
+`cargo add office-sdk --no-default-features --features report`.
 
 ## Quick Start
 
@@ -102,15 +82,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec!["Bob".to_string(), "25".to_string(), "Boston".to_string()],
     ];
 
-    // Add worksheet
-    doc.add_worksheet("People", &data)?;
+    // Fill the first worksheet. Other names are not listed in the workbook yet.
+    doc.add_worksheet("sheet1", &data)?;
 
     // Save to file
     doc.save("spreadsheet.xlsx")?;
 
     // Load from file
     let loaded_doc = XlsxDocument::from_file("spreadsheet.xlsx")?;
-    let worksheet_data = loaded_doc.get_worksheet_data("People")?;
+    let worksheet_data = loaded_doc.get_worksheet_data("sheet1")?;
 
     for (i, row) in worksheet_data.iter().enumerate() {
         println!("Row {}: {:?}", i + 1, row);
@@ -120,48 +100,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Converting Between Markdown and DOCX
+### Converting Markdown to DOCX
 
 ```rust
+use office_sdk::OfficeDocument;
 use office_sdk::markdown::MarkdownDocument;
-use office_sdk::docx::DocxDocument;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Parse markdown from string
-    let markdown_text = r#"# Document Title
-
-This is a paragraph with **bold** text.
-
-## Section
-
-- List item 1
-- List item 2
-
-```rust
-fn hello() {
-    println!("Hello, world!");
-}
-```
-
-> Blockquote content
-
----
-
-Final paragraph.
-"#;
-
-    // Convert Markdown → DOCX
-    let markdown_doc = MarkdownDocument::from_markdown(markdown_text)?;
-    let docx_doc = markdown_doc.to_docx()?;
-    docx_doc.save("converted.docx")?;
-
-    // Convert DOCX → Markdown
-    let loaded_docx = DocxDocument::from_file("converted.docx")?;
-    let markdown_from_docx = MarkdownDocument::from_docx(&loaded_docx)?;
-    let regenerated_markdown = markdown_from_docx.to_markdown();
-
-    println!("Regenerated markdown:\n{}", regenerated_markdown);
-
+    let markdown = "# Document Title\n\nA paragraph.\n\n- Item 1\n- Item 2\n";
+    let docx = MarkdownDocument::from_markdown(markdown)?.to_docx()?;
+    docx.save("converted.docx")?;
+    println!("{}", docx.get_text()?);
     Ok(())
 }
 ```
@@ -178,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Add slides
     doc.add_slide("Welcome", &["Introduction slide", "Created with Office SDK"])?;
-    doc.add_slide("Features", &["Slide management", "Text extraction", "Full OpenXML support"])?;
+    doc.add_slide("Features", &["Slide management", "Text extraction"])?;
 
     // Save to file
     doc.save("presentation.pptx")?;
@@ -206,9 +155,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### OfficeDocument Trait
 
-All document types implement the `OfficeDocument` trait, providing consistent APIs:
+All document types implement the `OfficeDocument` trait:
 
-```rust
+```rust,ignore
 pub trait OfficeDocument {
     fn from_file<P: AsRef<Path>>(path: P) -> Result<Self> where Self: Sized;
     fn from_bytes(data: &[u8]) -> Result<Self> where Self: Sized;
@@ -219,198 +168,145 @@ pub trait OfficeDocument {
 
 ### Error Handling
 
-The SDK uses comprehensive error types for better debugging:
+Operations return `office_sdk::Result`, with `OfficeError` as the error type:
 
 ```rust
-use office_sdk::error::{OfficeError, Result};
+use office_sdk::docx::DocxDocument;
+use office_sdk::{OfficeDocument, OfficeError};
 
 match DocxDocument::from_file("missing.docx") {
-    Ok(doc) => println!("Document loaded successfully"),
-    Err(OfficeError::Io(e)) => println!("IO error: {}", e),
-    Err(OfficeError::InvalidFormat(msg)) => println!("Invalid format: {}", msg),
-    Err(e) => println!("Other error: {}", e),
+    Ok(_) => println!("Document loaded"),
+    Err(OfficeError::Io(e)) => println!("IO error: {e}"),
+    Err(OfficeError::InvalidFormat(msg)) => println!("Invalid format: {msg}"),
+    Err(e) => println!("Other error: {e}"),
 }
 ```
 
 ## Document Types
 
-### DOCX Documents
+### DOCX
 
-The `DocxDocument` struct provides comprehensive Word document support:
+`DocxDocument` provides:
 
-**Basic Content:**
-- `new()` - Create a new empty document
-- `add_paragraph(text)` - Add a text paragraph
-- `add_heading(level, text)` - Add styled headings (H1-H6)
-- `add_code_block(code)` - Add formatted code blocks
-- `get_text()` - Extract all text content
+- `add_paragraph(text)`, `add_heading(level, text)`, `add_code_block(code)`,
+  `add_quote(text)` and `add_horizontal_rule()`
+- `add_bulleted_list_item(text)` and `add_numbered_list_item(text, number)`
+- `create_table(headers, rows)` for simple tables and `add_table(table)` for
+  tables with cell colors and alignment
+- `with_author(name)`, `with_title(title)` and `with_subject(subject)`
+- `get_text()` to extract the text
 
-**Lists and Formatting:**
-- `add_bulleted_list_item(text)` - Create bullet point lists
-- `add_numbered_list_item(text, number)` - Create numbered lists
-- `add_quote(text)` - Add blockquote formatting
-- `add_horizontal_rule()` - Insert document dividers
+### XLSX
 
-**Tables:**
-- `create_table(headers, rows)` - Create simple tables
-- `add_table(table)` - Add complex tables with custom styling
-- Support for cell background colors and text alignment
-- Advanced table formatting with borders and spacing
+`XlsxDocument` provides `add_worksheet(name, data)`,
+`get_worksheet_data(name)`, `get_text()` and setters for the document properties.
 
-**Images:**
-- `add_image(path, alt_text)` - Embed images from files
-- `add_image_from_bytes(data, content_type, alt_text)` - Embed from memory
-- Support for PNG, JPEG, GIF, BMP formats
-- Automatic dimension detection and scaling
+### PPTX
 
-**Page Layout:**
-- `set_page_size(paper_size)` - Configure paper size (A4, Letter, Legal, etc.)
-- `set_orientation(orientation)` - Set portrait/landscape
-- `set_margins(top, bottom, left, right)` - Custom margin control
+`PptxDocument` provides:
 
-**Document Metadata:**
-- `with_author(name)` - Set document author
-- `with_title(title)` - Set document title
-- `with_subject(subject)` - Set document subject
-- `update_metadata()` - Update modification timestamps
-- Full metadata tracking (creation time, revision, etc.)
+- `add_slide(title, content)`, `add_title_slide(title, subtitle)` and
+  `add_image_slide(...)`
+- `add_slide_notes(slide_id, notes)` and `set_slide_size(size)`
+- `get_slide_content(slide_id)`, `get_all_slides()` and `get_slide_text()`
 
-**Advanced Features:**
-- `add_vba_macro(data)` - Embed VBA projects (for security analysis)
-- Comprehensive styles and formatting
-- Professional document structure
+### PDF
 
-### XLSX Spreadsheets
+`PdfDocument` provides `add_a4_page()` and other page sizes, `add_text(...)`,
+`add_heading(...)`, `add_table(...)`, `add_rectangle(...)`, `add_line(...)` and
+`get_text()`.
 
-The `XlsxDocument` struct provides:
-- `new()` - Create a new empty spreadsheet
-- `add_worksheet(name, data)` - Add a worksheet with data
-- `get_worksheet_data(name)` - Extract worksheet data
-- Support for multiple worksheets
-- Mixed text/numeric cell support
+### EML
 
-### PPTX Presentations
+`EmlDocument` provides `set_from`, `add_to`, `add_cc`, `set_subject`,
+`set_text_body`, `set_html_body`, `add_attachment` and `get_text()`.
 
-The `PptxDocument` struct provides:
-- `new()` - Create a new empty presentation
-- `add_slide(title, content)` - Add a slide with title and content
-- `get_slide_content(slide_id)` - Get specific slide data
-- `get_all_slides()` - Get all slides in order
-- `get_slide_text()` - Extract all text from presentation
-- Full slide master and layout support
+### Markdown
 
-### Markdown Documents
+`MarkdownDocument` provides `from_markdown(text)`, `to_markdown()`, `to_docx()`
+and `from_docx(docx)`. It understands headings, paragraphs, code blocks, flat
+ordered and unordered lists, blockquotes and horizontal rules.
 
-The `MarkdownDocument` struct provides:
-- `from_markdown(text)` - Parse markdown text into structured document
-- `to_markdown()` - Generate markdown text from document structure
-- `to_docx()` - Convert markdown to DOCX format
-- `from_docx(docx)` - Extract markdown from DOCX document
-- Support for headings, paragraphs, lists, code blocks, quotes, and more
+## Current limits
 
-## Examples
+Some API calls only change the in-memory document. These parts are not written to
+the saved file, or other applications do not show them:
 
-Run the included examples:
+- **PDF:** the writer saves text, table cell text, rectangles and lines, always in
+  Helvetica. Images, other shapes, bookmarks, annotations, form fields,
+  attachments, JavaScript and layers are not saved. `set_password_protection` and
+  `set_encryption_level` have no effect on the file: **it is saved unencrypted**.
+- **XLSX:** the workbook lists only the worksheet named `sheet1`. Worksheets added
+  under another name are stored and can be read back with this SDK, but
+  spreadsheet applications show an empty first sheet instead. Charts, tables,
+  images and page setup are not saved.
+- **DOCX:** page size, orientation and margins are not saved. Styles, numbering,
+  images and VBA projects are stored in the archive without the relationships that
+  connect them to the text, so headings and lists open as plain paragraphs and
+  images do not appear. Loading a file and saving it again drops its images and
+  resets its document properties.
+- **PPTX:** animations are stored as SDK data and do not play in PowerPoint.
+- **Markdown:** inline markup and tables stay as literal text, and a paragraph
+  that starts with `**bold**` is read as a list item. `from_docx` recovers the
+  text only, not headings, lists or paragraphs.
 
-```bash
-# DOCX example
-cargo run --example docx_example
+## Structured reports
 
-# XLSX example
-cargo run --example xlsx_example
-
-# PPTX example
-cargo run --example pptx_example
-
-# Advanced DOCX features example
-cargo run --example advanced_docx
-
-# Markdown conversion example
-cargo run --example markdown_conversion
-```
-
-## Testing
-
-Run the test suite:
-
-```bash
-cargo test
-```
-
-The tests include:
-- Document creation and parsing
-- Advanced DOCX features (images, tables, VBA, metadata)
-- Markdown conversion and round-trip testing
-- File I/O operations
-- Error handling scenarios
-- Format validation
-- Page layout and formatting
-
-## Architecture
-
-The SDK is built on:
-- **ZIP handling**: `zip` crate for compressed format support
-- **XML processing**: `quick-xml` for efficient XML parsing
-- **Error management**: `thiserror` for structured error types
-- **Serialization**: `serde` for data structure handling
-
-## Supported Formats
-
-Currently supported:
-- ✅ DOCX (Word documents)
-- ✅ XLSX (Excel spreadsheets)
-- ✅ PPTX (PowerPoint presentations)
-- ✅ Markdown (bidirectional conversion with DOCX)
-
-Supported Markdown elements:
-- Headers (H1-H6)
-- Paragraphs
-- Code blocks (with language detection)
-- Ordered and unordered lists
-- Blockquotes
-- Horizontal rules
-
-Planned:
-- Enhanced inline formatting (bold, italic, links)
-- Table support in conversions
-- Additional OpenXML formats
-
-## Requirements
-
-- Rust 1.95.0 or later
-- Standard library support for file I/O
-
-## License
-
-This project is licensed under the MIT OR Apache-2.0 license.
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Add tests for new functionality
-4. Ensure all tests pass
-5. Submit a pull request
-
-## Security
-
-This SDK is designed for defensive security tasks only. It focuses on:
-- Safe parsing of Office documents
-- Secure file handling
-- Memory-safe operations
-- Input validation
-
-Do not use for malicious document creation or credential harvesting.
-
-## Shared structured report rendering
-
-The additive [`report` API](docs/report-rendering.md) renders one immutable,
-versioned document to PDF, offline HTML and native editable widescreen
-PowerPoint, with bounded layout, source/output digests, speaker notes and
-structural inspection. From `office-sdk/`, run:
+The [`report` API](docs/report-rendering.md) renders one versioned document to
+PDF, offline HTML and native editable widescreen PowerPoint, with bounded layout,
+source and output digests, speaker notes and structural inspection. From
+`office-sdk/` in a checkout, run:
 
 ```sh
 cargo run --example report_render -- tests/fixtures/executive-report.json output/reports
 ```
 
-Service consumers can enable only `report` with `default-features = false`.
+See [report validation](docs/report-validation.md) for what the tests check.
+
+## Command line and API server
+
+- [`office-cli`](CLI_USAGE.md) converts Markdown and text, extracts text and prints
+  document information.
+- `office-api-server` is a sample HTTP server for local trials. See the
+  [API reference](https://github.com/ThreatFlux/threatbins/blob/main/docs/API.md).
+
+## Examples
+
+Run an example from `office-sdk/`. It writes its files to the current directory:
+
+```bash
+cargo run --example docx_example
+cargo run --example xlsx_example
+cargo run --example pptx_example
+cargo run --example pdf_example
+cargo run --example eml_example
+cargo run --example markdown_conversion
+```
+
+## Upgrading
+
+- **0.7:** `pdf::Color::to_printpdf_color()` returns `printpdf::Color` from
+  printpdf 0.14. If you use that type directly, upgrade printpdf to 0.14 too.
+- **0.6:** the same type came from printpdf 0.13.
+- **0.5:** adds the opt-in `section_first_v1` report template.
+- **0.4:** public document and storage dates use `office_sdk::Timestamp`. See the
+  [timestamp migration guide](docs/maintained-time.md).
+- **0.3:** updates mail-parser to 1.0 and the PDF and ZIP libraries, and raises the
+  minimum Rust version to 1.98.0, which mail-parser requires.
+
+Versions from 0.6.0 are on crates.io. Each version from 0.3.0 is also an immutable
+[GitHub release](https://github.com/ThreatFlux/threatbins/releases) tagged
+`office-sdk-vX.Y.Z`, with the Cargo source package and its SHA-256 checksum.
+
+## Testing
+
+```bash
+cargo test --locked
+```
+
+`make ci` in the repository root runs the main CI gate.
+
+## License
+
+Licensed under `MIT OR Apache-2.0`. The bundled Noto Sans font is licensed under
+the [SIL Open Font License 1.1](assets/fonts/OFL.txt).

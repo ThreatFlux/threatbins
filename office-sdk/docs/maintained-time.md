@@ -1,9 +1,8 @@
 # Migrating to Office SDK 0.4
 
 Document dates, email dates and file/storage metadata now use the maintained
-`office_sdk::Timestamp` re-export from Jiff 1.0 instead of Chrono's
-`DateTime<Utc>`. This is a breaking Rust API change; use the new 0.4 release
-and migrate all consumers together. No advisory exception is added.
+`office_sdk::Timestamp` re-export from Jiff 1.x instead of Chrono's
+`DateTime<Utc>`. This is a breaking Rust API change.
 
 ```rust
 # #[cfg(feature = "report")]
@@ -39,6 +38,3 @@ the current time; missing/unparseable mail dates retain the existing default.
 
 The `report-model`, `report` and `full` feature sets remain available. Jiff is
 optional and is enabled by `report`; `report-model` alone does not need it.
-Existing Office-format, PDF and Microsoft schema validation remains in CI.
-The old 0.3.1 archives and tags remain immutable; private consumers must wait
-for the new producer archive and a separately qualified registry append.

@@ -106,3 +106,6 @@ cpp-sdk/*.so
 # Reproducible resolutions for the shipped Rust applications
 !/office-sdk/Cargo.lock
 !/api-test/Cargo.lock
+
+# Written by the markdown_conversion example
+office-sdk/regenerated_example.md
