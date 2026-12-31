@@ -7,6 +7,12 @@ use office_sdk::pdf::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Office SDK Advanced PDF Demo ===\n");
 
+    // Nobody could open the protected files without a password they know.
+    let user_password = std::env::var("PDF_USER_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
+        .ok_or("Set PDF_USER_PASSWORD to the password that should open the protected files")?;
+
     // Create a comprehensive PDF document
     let mut doc = PdfDocument::new();
 
@@ -448,7 +454,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("🔒 Step 4: Implementing document security...");
 
     // Set strong password protection
-    doc.set_password_protection(Some("UserView2024!"), Some("OwnerEdit2024@"));
+    // An owner password of its own is what makes the restrictions below hold.
+    let owner_password = std::env::var("PDF_OWNER_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    if owner_password == user_password {
+        return Err("PDF_OWNER_PASSWORD must differ from PDF_USER_PASSWORD".into());
+    }
+    doc.set_password_protection(Some(&user_password), Some(&owner_password));
 
     // Configure restrictive permissions for confidential data
     let mut permissions = PermissionFlags::default();
@@ -817,7 +831,8 @@ Runway: 24+ months
     println!("\n🔄 Step 11: Testing round-trip compatibility...");
 
     // Load the saved file
-    let loaded_doc = PdfDocument::from_file("comprehensive_business_report.pdf")?;
+    let loaded_doc =
+        PdfDocument::from_file_with_password("comprehensive_business_report.pdf", &user_password)?;
     println!("   ✅ Successfully loaded saved PDF file");
 
     // Extract and verify content
@@ -971,8 +986,8 @@ Runway: 24+ months
     println!("  ✓ Page extraction and document merging capabilities");
 
     println!("\nDocument access instructions:");
-    println!("  📖 User Password: UserView2024!");
-    println!("  🔧 Owner Password: OwnerEdit2024@");
+    println!("  📖 User password: the value of PDF_USER_PASSWORD");
+    println!("  🔧 Owner password: PDF_OWNER_PASSWORD, or random if it is not set or empty");
     println!("  🚫 Permissions: View and print only (copying/editing restricted)");
 
     println!("\nJavaScript features:");

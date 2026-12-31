@@ -36,6 +36,8 @@ test:
 docs:
 	cargo +$(RUST_STABLE) doc --manifest-path office-sdk/Cargo.toml --no-deps --all-features --locked
 
+# The unmaintained warning for paste (RUSTSEC-2024-0436) comes from image's AVIF
+# encoder (rav1e). It lists no vulnerability, and cargo audit does not fail on it.
 audit:
 	@set -eu; for manifest in $(MANIFESTS); do cargo audit --file $$(dirname $$manifest)/Cargo.lock; done
 

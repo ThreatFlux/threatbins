@@ -1,19 +1,18 @@
-# C++ SDK Cross-Platform Build Guide
+# C++ demo build guide
 
-This document describes how to build the C++ SDK on different platforms (Linux, macOS, Windows).
+`cpp-sdk` is a small C++17 command-line program that prints a message, encodes and
+decodes base64 and runs `ping`. It has no third-party dependencies and does not use
+the Office SDK. Run it with `--help` to see its options.
 
-## Supported Platforms
-
-- **Linux** (x86_64) - Native and cross-compilation
-- **macOS** (Universal Binary: x86_64 + ARM64) - Native compilation
-- **Windows** (x86_64) - Native and cross-compilation
+It builds on Linux, macOS (universal binary for x86_64 and ARM64) and Windows.
+CI does not build it.
 
 ## Build Systems
 
 The project supports two build systems:
 
 1. **Make** - Platform-specific Makefiles with automatic detection
-2. **CMake** - Modern cross-platform build system
+2. **CMake** - 3.15 or newer
 
 ## Quick Start
 
@@ -55,10 +54,6 @@ make linux             # Build for Linux
 make macos             # Build for macOS (Universal Binary)
 make windows           # Build for Windows
 
-# Cross-compilation (requires toolchains)
-make cross-linux       # Cross-compile for Linux
-make cross-windows     # Cross-compile for Windows
-
 # Utility targets
 make clean             # Clean build files
 make rebuild           # Clean and build
@@ -79,9 +74,6 @@ cmake --build .
 # Specify build type
 cmake -DCMAKE_BUILD_TYPE=Release ..
 
-# macOS Universal Binary
-cmake -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" ..
-
 # Windows with MinGW
 cmake -G "MinGW Makefiles" ..
 ```
@@ -91,26 +83,24 @@ cmake -G "MinGW Makefiles" ..
 #### Linux/macOS (build.sh)
 ```bash
 # Basic usage
-./build.sh                          # Debug build with Make
-./build.sh --release                # Release build
-./build.sh --cmake                  # Use CMake
-./build.sh --clean --test           # Clean build with tests
-
-# Cross-compilation
-./build.sh cross-linux              # Cross-compile for Linux
-./build.sh cross-windows            # Cross-compile for Windows
+./build.sh                          # Build with Make
+./build.sh --cmake                  # Debug build with CMake
+./build.sh --cmake --release        # Release build with CMake
+./build.sh --clean --test           # Clean build, then run --platform and --ping
 
 # Help
 ./build.sh --help
 ```
 
+`--release` only affects CMake builds. The Makefiles always use `-O2`.
+
 #### Windows (build.bat)
 ```cmd
 REM Basic usage
-build.bat                           REM Debug build with Make
-build.bat --release                 REM Release build
-build.bat --cmake                   REM Use CMake
-build.bat --clean --test            REM Clean build with tests
+build.bat                           REM Build with Make
+build.bat --cmake                   REM Debug build with CMake
+build.bat --cmake --release         REM Release build with CMake
+build.bat --clean --test            REM Clean build, then run --platform and --ping
 
 REM Help
 build.bat --help
@@ -123,10 +113,6 @@ build.bat --help
 # Ubuntu/Debian
 sudo apt-get update
 sudo apt-get install build-essential cmake
-
-# Cross-compilation toolchains (optional)
-sudo apt-get install gcc-multilib g++-multilib  # For Linux targets
-sudo apt-get install mingw-w64                  # For Windows targets
 ```
 
 ### macOS
@@ -160,57 +146,29 @@ pacman -S mingw-w64-x86_64-cmake  # For CMake support
 - **Windows**: `build/cpp-sdk-windows.exe`
 
 ### CMake Build System
-- All platforms: `build/bin/cpp-sdk-<platform>[.exe]`
+- `build/bin/cpp-sdk-Linux`, `build/bin/cpp-sdk-macOS` or `build/bin/cpp-sdk-Windows.exe`
 
 ## Cross-Compilation
 
-### Linux → Windows
-```bash
-# Install MinGW cross-compiler
-sudo apt-get install mingw-w64
-
-# Build
-make cross-windows
-# Or
-CXX=x86_64-w64-mingw32-g++ make windows
-```
-
-### Linux → Linux (different arch)
-```bash
-# Install cross-compiler
-sudo apt-get install gcc-multilib g++-multilib
-
-# Build
-make cross-linux
-# Or
-CXX=x86_64-linux-gnu-g++ make linux
-```
+The `cross-linux` and `cross-windows` targets, and the matching `build.sh`
+options, set a `CXX` environment variable. The Makefiles assign `CXX` themselves,
+so the variable has no effect and these targets currently build with the host
+compiler. Build on the target platform instead.
 
 ## Testing
 
 ### Functional Tests
 ```bash
-# Test platform detection
-make platform-info
-
-# Test networking
-make ping
-
-# Test custom messages
-make run-custom
-
-# Show help
-make app-help
+make platform-info     # Print the detected platform
+make ping              # Ping 1.1.1.1, needs network access
+make run-custom        # Print a custom message
+make test-encode       # Encode base64
+make test-decode       # Decode base64
+make app-help          # Show the program's options
 ```
 
-### Build Tests
-```bash
-# With build script
-./build.sh --test
-
-# Manual CMake tests
-cd build && ctest --verbose
-```
+There is no automated test suite, and `ctest` finds no tests. `test-encode` and
+`test-decode` exist only in the Linux Makefile.
 
 ## Troubleshooting
 
@@ -222,9 +180,6 @@ cd build && ctest --verbose
 **CMake not found**
 - Install CMake from https://cmake.org/download/
 
-**Cross-compilation toolchain not found**
-- Install appropriate toolchains (see Prerequisites)
-
 **Permission denied (Unix)**
 - Make build script executable: `chmod +x build.sh`
 
@@ -232,25 +187,21 @@ cd build && ctest --verbose
 
 **Linux**
 - Uses `ping -c 1` for network tests
-- Static linking available with GCC flags
 
 **macOS**
 - Builds Universal Binaries (Intel + Apple Silicon)
 - Uses `ping -c 1` for network tests
-- Can create `.app` bundles with CMake
+- `make -f Makefile.macos bundle` creates an `.app` bundle
 
 **Windows**
 - Uses `ping -n 1` for network tests
 - Requires MinGW or Visual Studio
-- Static linking enabled by default
+- MinGW builds link the GCC and C++ runtimes statically
 
 ## Advanced Configuration
 
 ### CMake Options
 ```bash
-# Create macOS app bundle
-cmake -DCREATE_BUNDLE=ON ..
-
 # Custom install prefix
 cmake -DCMAKE_INSTALL_PREFIX=/usr/local ..
 
@@ -261,36 +212,8 @@ cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo ..
 ### Make Variables
 ```bash
 # Custom compiler
-CXX=clang++ make
+make CXX=clang++
 
-# Custom flags
-CXXFLAGS="-O3 -march=native" make
-
-# Verbose output
-VERBOSE=1 make
+# Custom flags (replaces the defaults, so keep the language standard)
+make CXXFLAGS="-std=c++17 -O3 -march=native"
 ```
-
-## Integration
-
-### CI/CD Pipeline Example
-```yaml
-# GitHub Actions example
-- name: Build for all platforms
-  run: |
-    ./build.sh linux
-    ./build.sh cross-windows
-    # Upload artifacts
-```
-
-### IDE Support
-- **CLion**: Open CMakeLists.txt
-- **Visual Studio**: Use CMake integration
-- **VS Code**: Install CMake Tools extension
-
-## Support
-
-For build issues:
-1. Check prerequisites are installed
-2. Verify toolchain availability
-3. Try different build system (Make vs CMake)
-4. Check platform-specific notes above
