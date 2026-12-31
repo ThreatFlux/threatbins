@@ -966,11 +966,11 @@ impl<'a> SheetList<'a> {
     }
 
     fn push(&mut self, name: &str, key: &str) {
-        let highest = self.entries.iter().map(|sheet| sheet.sheet_id).max();
+        let used: HashSet<u32> = self.entries.iter().map(|sheet| sheet.sheet_id).collect();
         self.entries.push(SheetEntry {
             position: None,
             name: name.to_string(),
-            sheet_id: highest.unwrap_or(0) + 1,
+            sheet_id: (1..).find(|id| !used.contains(id)).unwrap_or(1),
             state: None,
             relationship_id: format!("{SHEET_KEY_PREFIX}{key}"),
         });
@@ -1223,7 +1223,10 @@ fn validate_sheet_name(name: &str) -> Result<()> {
         && name.encode_utf16().count() <= 31
         && !name.starts_with('\'')
         && !name.ends_with('\'')
-        && !name.contains(|c: char| "[]:*?/\\".contains(c) || c.is_control());
+        && !name.contains(|c: char| {
+            // XML allows neither control characters nor the last two.
+            "[]:*?/\\".contains(c) || c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}')
+        });
     if valid {
         return Ok(());
     }

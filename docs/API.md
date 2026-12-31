@@ -60,8 +60,8 @@ curl -X POST http://localhost:3030/documents \
 ```
 
 For `Xlsx`, `content` with a comma or tab is read as comma-separated rows. Other
-text becomes one cell per line that is not empty. For `Pptx`, a line that holds only
-`---` starts a new slide. The split needs Unix line endings (`\n---\n`), so
+text becomes one cell per line; blank lines are skipped. For `Pptx`, a line that
+holds only `---` starts a new slide. The split needs Unix line endings (`\n---\n`), so
 text with Windows line endings stays on one slide.
 
 Two fields are optional:

@@ -211,7 +211,17 @@ fn a_loaded_workbook_keeps_names_order_and_visibility() {
 fn names_that_applications_reject_are_errors() {
     let mut doc = XlsxDocument::new();
     let long = "x".repeat(32);
-    for name in ["", &long, "a/b", "[a]", "what?", "'quoted'", "a\nb"] {
+    for name in [
+        "",
+        &long,
+        "a/b",
+        "[a]",
+        "what?",
+        "'quoted'",
+        "a\nb",
+        "a\u{FFFE}",
+        "\u{FFFF}",
+    ] {
         assert!(doc.add_worksheet(name, &cells("1")).is_err(), "{name:?}");
     }
     doc.add_worksheet(&long[1..], &cells("1")).unwrap();
@@ -434,6 +444,17 @@ fn loading_a_chart_only_workbook_adds_no_worksheet() {
         doc.add_worksheet("Data", &cells("1")).unwrap();
         assert_eq!(names(&doc.to_bytes().unwrap()), ["Data"]);
     }
+}
+
+#[test]
+fn a_new_sheet_gets_an_unused_id_even_after_the_highest_one() {
+    let content = r#"<sheets><sheet name="Last" sheetId="4294967295" r:id="a"/></sheets>"#;
+    let bytes = workbook(content, &[("a", "worksheets/a.xml")], &[("a.xml", "1")]);
+    let mut doc = XlsxDocument::from_bytes(&bytes).unwrap();
+    doc.add_worksheet("Data", &cells("2")).unwrap();
+    let workbook = part(&doc.to_bytes().unwrap(), "xl/workbook.xml");
+    assert!(workbook.contains(r#"<sheet name="Last" sheetId="4294967295""#));
+    assert!(workbook.contains(r#"<sheet name="Data" sheetId="1""#));
 }
 
 #[test]

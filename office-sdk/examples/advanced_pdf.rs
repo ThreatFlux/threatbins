@@ -454,8 +454,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("🔒 Step 4: Implementing document security...");
 
     // Set strong password protection
-    let owner_password =
-        std::env::var("PDF_OWNER_PASSWORD").unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
+    // An owner password of its own is what makes the restrictions below hold.
+    let owner_password = std::env::var("PDF_OWNER_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    if owner_password == user_password {
+        return Err("PDF_OWNER_PASSWORD must differ from PDF_USER_PASSWORD".into());
+    }
     doc.set_password_protection(Some(&user_password), Some(&owner_password));
 
     // Configure restrictive permissions for confidential data
