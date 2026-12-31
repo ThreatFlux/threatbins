@@ -61,8 +61,9 @@ curl -X POST http://localhost:3030/documents \
 
 For `Xlsx`, `content` is read as comma-separated rows, but spreadsheet applications
 open the file with an empty sheet; see the SDK's
-[current limits](../office-sdk/README.md#current-limits). For `Pptx`, a line with
-`---` starts a new slide.
+[current limits](../office-sdk/README.md#current-limits). For `Pptx`, a line that holds only
+`---` starts a new slide. The split needs Unix line endings (`\n---\n`), so
+text with Windows line endings stays on one slide.
 
 Two fields are optional:
 
@@ -121,8 +122,8 @@ download_url="/download/79892218-94a7-4622-8e02-a6375c0b2bca"
 curl "http://localhost:3030${download_url}" -o document.pdf
 ```
 
-The content type is always `application/octet-stream`. An unknown ID returns
-HTTP 200 with an empty body.
+A file is sent as `application/octet-stream`. An unknown ID returns HTTP 200
+with an empty `text/plain` body.
 
 ## Other sample servers
 

@@ -225,7 +225,8 @@ match DocxDocument::from_file("missing.docx") {
 
 `MarkdownDocument` provides `from_markdown(text)`, `to_markdown()`, `to_docx()`
 and `from_docx(docx)`. It understands headings, paragraphs, code blocks, flat
-ordered and unordered lists, blockquotes and horizontal rules.
+ordered and unordered lists, blockquotes and `___` horizontal rules. A `---` or
+`***` line is read as a list item.
 
 ## Current limits
 

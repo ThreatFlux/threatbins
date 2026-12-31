@@ -77,15 +77,16 @@ text length, worksheets or slides.
 
 | Format | Result |
 | --- | --- |
-| `docx` | Headings, paragraphs, bulleted and numbered lists, quotes, code blocks and rules. Tables and inline markup such as `**bold**` stay as literal text. Other applications show headings and lists as plain paragraphs; see [Current limits](README.md#current-limits). `--title` and `--author` are not applied |
+| `docx` | Headings, paragraphs, bulleted and numbered lists, quotes, code blocks and `___` rules. A `---` or `***` line becomes a list item. Tables and inline markup such as `**bold**` stay as literal text. Other applications show headings and lists as plain paragraphs; see [Current limits](README.md#current-limits). `--title` and `--author` are not applied |
 | `pdf` | `#` and `##` become headings. Every other line is written as it appears in the source, without wrapping |
 | `pptx` | Each `#` heading starts a slide and the lines under it become its content. Text before the first `#` is dropped, and input without a `#` heading produces no slides |
 | `xlsx` | One row per non-empty line, with the line number and its text, in a worksheet named `Markdown Content`. Spreadsheet applications open the file with an empty first sheet; see [Current limits](README.md#current-limits). `--title` and `--author` are not applied |
 | `eml` | A message with text and HTML parts, addressed to `recipient@example.com` |
-| `text` | The source text |
+| `text` | The source text. Plain text input comes out with each line trimmed |
 
-Plain text input is handled the same way. A `--title` is added as a `#` heading
-at the top.
+Plain text input is handled the same way, except that each line is trimmed
+first, so leading and trailing spaces are dropped. A `--title` is added as a `#`
+heading at the top.
 
 ## Examples
 
