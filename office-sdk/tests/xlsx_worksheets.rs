@@ -131,8 +131,6 @@ fn sheets_inserted_without_add_worksheet_are_listed() {
 
 #[test]
 fn a_loaded_workbook_keeps_names_order_and_visibility() {
-    const RELATIONSHIPS: &str =
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let sheet = |value: &str| {
         format!(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>{value}</v></c></row></sheetData></worksheet>"#
@@ -231,4 +229,212 @@ fn words_that_look_like_floats_stay_text() {
     let sheets = sheets_seen_by_applications(&doc.to_bytes().unwrap());
     assert!(sheets[0].1.contains("<t>NaN</t>") && sheets[0].1.contains("<t>inf</t>"));
     assert!(sheets[0].1.contains("<v>-1.5</v>"));
+}
+
+const RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+/// Builds a workbook from the XML inside `<workbook>`, `(ID, target)` pairs and
+/// `(part, value)` pairs. Each worksheet part holds its value in one cell.
+fn workbook(content: &str, targets: &[(&str, &str)], parts: &[(&str, &str)]) -> Vec<u8> {
+    let relationships: String = targets
+        .iter()
+        .map(|(id, target)| {
+            format!(
+                r#"<Relationship Id="{id}" Type="{RELATIONSHIPS}/worksheet" Target="{target}"/>"#
+            )
+        })
+        .collect();
+    let mut files = vec![
+        ("[Content_Types].xml".to_string(), "<Types/>".to_string()),
+        (
+            "xl/workbook.xml".to_string(),
+            format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}">{content}</workbook>"#),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels".to_string(),
+            format!("<Relationships>{relationships}</Relationships>"),
+        ),
+    ];
+    for (name, value) in parts {
+        files.push((
+            format!("xl/worksheets/{name}"),
+            format!(
+                r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>{value}</v></c></row></sheetData></worksheet>"#
+            ),
+        ));
+    }
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in files {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(content.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn round_trip(bytes: &[u8]) -> Vec<u8> {
+    XlsxDocument::from_bytes(bytes).unwrap().to_bytes().unwrap()
+}
+
+#[test]
+fn part_names_that_decode_alike_stay_apart_in_any_order() {
+    let content = r#"<sheets><sheet name="Encoded" sheetId="1" r:id="a"/><sheet name="Plain" sheetId="2" r:id="b"/><sheet name="Numbered" sheetId="3" r:id="c"/></sheets>"#;
+    let targets = [
+        ("a", "worksheets/A%2BB.xml"),
+        ("b", "worksheets/A+B.xml"),
+        ("c", "worksheets/A+B-2.xml"),
+    ];
+    let parts = [("A%2BB.xml", "1"), ("A+B.xml", "2"), ("A+B-2.xml", "3")];
+    for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1], [0, 2, 1]] {
+        let saved = round_trip(&workbook(content, &targets, &order.map(|i| parts[i])));
+        assert_eq!(names(&saved), ["Encoded", "Plain", "Numbered"], "{order:?}");
+        let reloaded = XlsxDocument::from_bytes(&saved).unwrap();
+        for (name, value) in [("Encoded", "1"), ("Plain", "2"), ("Numbered", "3")] {
+            assert_eq!(reloaded.get_worksheet_data(name).unwrap(), cells(value));
+        }
+    }
+}
+
+#[test]
+fn an_empty_sheet_that_was_added_or_loaded_is_kept() {
+    for name in ["sheet1", "Sheet1", "Blank"] {
+        let mut doc = XlsxDocument::new();
+        doc.add_worksheet(name, &[]).unwrap();
+        doc.add_worksheet("Data", &cells("1")).unwrap();
+        let saved = doc.to_bytes().unwrap();
+        assert_eq!(names(&saved), [name, "Data"]);
+        assert_eq!(names(&round_trip(&saved)), [name, "Data"]);
+
+        // Adding it again replaces it.
+        doc.add_worksheet(name, &cells("2")).unwrap();
+        let saved = doc.to_bytes().unwrap();
+        assert_eq!(names(&saved), [name, "Data"]);
+        assert!(
+            sheets_seen_by_applications(&saved)[0]
+                .1
+                .contains("<v>2</v>")
+        );
+    }
+
+    let saved = XlsxDocument::new().to_bytes().unwrap();
+    let mut loaded = XlsxDocument::from_bytes(&saved).unwrap();
+    loaded.add_worksheet("Data", &cells("1")).unwrap();
+    assert_eq!(names(&loaded.to_bytes().unwrap()), ["Sheet1", "Data"]);
+
+    // The starter sheet is kept once it has content.
+    let mut doc = XlsxDocument::new();
+    let filled = doc.worksheets["sheet1"].replace("<sheetData>", "<sheetData><row r=\"1\"/>");
+    doc.worksheets.insert("sheet1".to_string(), filled);
+    doc.add_worksheet("Data", &cells("1")).unwrap();
+    assert_eq!(names(&doc.to_bytes().unwrap()), ["Sheet1", "Data"]);
+}
+
+#[test]
+fn a_workbook_without_a_visible_worksheet_is_an_error() {
+    for state in ["hidden", "veryHidden"] {
+        let content = format!(
+            r#"<sheets><sheet name="Chart" sheetId="1" r:id="chart"/><sheet name="Data" sheetId="2" state="{state}" r:id="data"/></sheets>"#
+        );
+        let targets = [
+            ("chart", "chartsheets/sheet1.xml"),
+            ("data", "worksheets/sheet1.xml"),
+        ];
+        let bytes = workbook(&content, &targets, &[("sheet1.xml", "1")]);
+        let mut doc = XlsxDocument::from_bytes(&bytes).unwrap();
+        let error = doc.to_bytes().unwrap_err().to_string();
+        assert!(error.contains("visible"), "{error}");
+
+        // A new sheet can take the name of the chart sheet that is not kept.
+        doc.add_worksheet("Chart", &cells("2")).unwrap();
+        let saved = doc.to_bytes().unwrap();
+        let workbook = part(&saved, "xl/workbook.xml");
+        assert_eq!(names(&saved), ["Data", "Chart"]);
+        assert_eq!(workbook.matches(&format!(r#"state="{state}""#)).count(), 1);
+    }
+}
+
+#[test]
+fn every_spelling_of_a_relationship_target_finds_its_part() {
+    for target in [
+        "worksheets/sheet1.xml",
+        "./worksheets/sheet1.xml",
+        "/xl/worksheets/sheet1.xml",
+        "../xl/./worksheets/sheet1.xml",
+        "worksheets/Sheet1.xml",
+    ] {
+        let content = r#"<sheets><sheet name="Budget" sheetId="1" state="hidden" r:id="a"/><sheet name="Notes" sheetId="2" r:id="b"/></sheets>"#;
+        let targets = [("a", target), ("b", "worksheets/sheet2.xml")];
+        let parts = [("sheet1.xml", "1"), ("sheet2.xml", "2")];
+        let bytes = workbook(content, &targets, &parts);
+        let doc = XlsxDocument::from_bytes(&bytes).unwrap();
+        assert_eq!(doc.get_worksheet_data("Budget").unwrap(), cells("1"));
+        let saved = doc.to_bytes().unwrap();
+        assert_eq!(names(&saved), ["Budget", "Notes"], "{target}");
+        let saved = part(&saved, "xl/workbook.xml");
+        assert!(saved.contains(r#"name="Budget" sheetId="1" state="hidden""#));
+    }
+}
+
+#[test]
+fn parts_that_the_workbook_does_not_list_do_not_become_sheets() {
+    let long = format!("{}.xml", "x".repeat(40));
+    let content = r#"<sheets><sheet name="Data" sheetId="1" r:id="a"/></sheets>"#;
+    let targets = [("a", "worksheets/sheet1.xml")];
+    let parts = [("sheet1.xml", "1"), ("sheet9.xml", "9"), (&long, "9")];
+    let mut doc = XlsxDocument::from_bytes(&workbook(content, &targets, &parts)).unwrap();
+    assert_eq!(names(&doc.to_bytes().unwrap()), ["Data"]);
+
+    let xml = doc.worksheets["sheet1"].clone();
+    doc.worksheets.insert("Inserted".to_string(), xml);
+    assert_eq!(names(&doc.to_bytes().unwrap()), ["Data", "Inserted"]);
+}
+
+#[test]
+fn namespaces_declared_on_the_sheets_element_are_kept() {
+    let content = format!(
+        r#"<s:sheets xmlns:s="{MAIN}"><s:sheet name="Data" sheetId="1" r:id="a"/></s:sheets>"#
+    );
+    let targets = [("a", "worksheets/sheet1.xml")];
+    let saved = round_trip(&workbook(&content, &targets, &[("sheet1.xml", "1")]));
+    let saved = part(&saved, "xl/workbook.xml");
+    assert!(saved.contains(&format!(r#"<s:sheets xmlns:s="{MAIN}">"#)));
+    assert!(saved.contains(r#"<s:sheet name="Data""#));
+}
+
+#[test]
+fn references_by_position_follow_their_sheets() {
+    let content = r#"<bookViews><workbookView xWindow='5' firstSheet="1" activeTab="3"/><workbookView activeTab="1"/><workbookView/></bookViews><sheets><sheet name="Hidden" sheetId="1" state="hidden" r:id="a"/><sheet name="Chart" sheetId="2" r:id="chart"/><sheet name="B" sheetId="3" r:id="b"/><sheet name="C" sheetId="4" r:id="c"/></sheets><definedNames><definedName name="Global">B!$A$1</definedName><definedName name="Lost" localSheetId="1">B!$A$1</definedName><definedName name="Kept" localSheetId="2">B!$A$1</definedName><definedName name="First" localSheetId="0">Hidden!$A$1</definedName></definedNames>"#;
+    let targets = [
+        ("a", "worksheets/a.xml"),
+        ("b", "worksheets/b.xml"),
+        ("c", "worksheets/c.xml"),
+        ("chart", "chartsheets/sheet1.xml"),
+    ];
+    let parts = [("a.xml", "1"), ("b.xml", "2"), ("c.xml", "3")];
+    let mut doc = XlsxDocument::from_bytes(&workbook(content, &targets, &parts)).unwrap();
+    // Adding a sheet first must not lose the original positions.
+    doc.add_worksheet("Later", &cells("4")).unwrap();
+    let saved = doc.to_bytes().unwrap();
+    assert_eq!(names(&saved), ["Hidden", "B", "C", "Later"]);
+    let xml = part(&saved, "xl/workbook.xml");
+    for expected in [
+        r#"<workbookView xWindow="5" activeTab="2" firstSheet="1"/>"#,
+        r#"<workbookView activeTab="1" firstSheet="0"/>"#,
+        r#"<definedNames><definedName name="Global">B!$A$1</definedName><definedName name="Kept" localSheetId="1">B!$A$1</definedName><definedName name="First" localSheetId="0">"#,
+    ] {
+        assert!(xml.contains(expected), "{expected}\n{xml}");
+    }
+
+    // Losing the last sheet shifts nothing, but the active tab must still exist.
+    let content = r#"<bookViews><workbookView activeTab="1"/></bookViews><sheets><sheet name="B" sheetId="1" r:id="b"/><sheet name="Chart" sheetId="2" r:id="chart"/></sheets>"#;
+    let saved = round_trip(&workbook(content, &targets, &[("b.xml", "2")]));
+    let xml = part(&saved, "xl/workbook.xml");
+    assert!(xml.contains(r#"activeTab="0""#), "{xml}");
+
+    // Without a loss the workbook stays as it was written.
+    let content = r#"<bookViews><workbookView  activeTab='1'/></bookViews><sheets><sheet name="B" sheetId="1" r:id="b"/><sheet name="C" sheetId="2" r:id="c"/></sheets>"#;
+    let saved = round_trip(&workbook(content, &targets, &parts[1..]));
+    assert!(part(&saved, "xl/workbook.xml").contains("<workbookView  activeTab='1'/>"));
 }

@@ -82,15 +82,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec!["Bob".to_string(), "25".to_string(), "Boston".to_string()],
     ];
 
-    // Fill the first worksheet. Other names are not listed in the workbook yet.
-    doc.add_worksheet("sheet1", &data)?;
+    // Add a worksheet. It takes the place of the empty one in a new document.
+    doc.add_worksheet("People", &data)?;
 
     // Save to file
     doc.save("spreadsheet.xlsx")?;
 
     // Load from file
     let loaded_doc = XlsxDocument::from_file("spreadsheet.xlsx")?;
-    let worksheet_data = loaded_doc.get_worksheet_data("sheet1")?;
+    let worksheet_data = loaded_doc.get_worksheet_data("People")?;
 
     for (i, row) in worksheet_data.iter().enumerate() {
         println!("Row {}: {:?}", i + 1, row);
@@ -202,6 +202,9 @@ match DocxDocument::from_file("missing.docx") {
 `get_worksheet_data(name)`, `get_text()` and setters for the document properties.
 Saved worksheets keep the order in which they were added, and names follow the
 rules of spreadsheet applications: 1 to 31 characters without `[ ] : * ? / \`.
+Loading and saving a workbook keeps its worksheets with their names, order and
+visibility, but not its chart sheets. Saving returns an error when no visible
+worksheet is left.
 
 ### PPTX
 
@@ -220,7 +223,9 @@ rules of spreadsheet applications: 1 to 31 characters without `[ ] : * ? / \`.
 
 `set_password_protection(user, owner)` encrypts the saved file, and
 `set_encryption_level(...)` and `set_permissions(...)` choose the cipher and what
-readers allow. The default is AES-128; choose `EncryptionLevel::Aes256Bit` unless
+readers allow. Give different user and owner passwords to restrict readers: with
+only a user password, the same password opens the file as its owner, without the
+restrictions. Following the restrictions is up to each reader application. The default is AES-128; choose `EncryptionLevel::Aes256Bit` unless
 old readers must open the file. `from_file_with_password` and
 `from_bytes_with_password` read a protected file. If the protection cannot be
 applied, `save` returns an error and writes nothing.

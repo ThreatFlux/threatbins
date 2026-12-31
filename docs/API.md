@@ -59,7 +59,8 @@ curl -X POST http://localhost:3030/documents \
 }
 ```
 
-For `Xlsx`, `content` is read as comma-separated rows. For `Pptx`, a line that holds only
+For `Xlsx`, `content` with a comma or tab is read as comma-separated rows. Other
+text becomes one cell per line that is not empty. For `Pptx`, a line that holds only
 `---` starts a new slide. The split needs Unix line endings (`\n---\n`), so
 text with Windows line endings stays on one slide.
 
@@ -67,7 +68,11 @@ Two fields are optional:
 
 - `template`: `business`, `report` or `letter` for `Docx`, and `documentation`,
   `readme`, `blog` or `notes` for `Markdown`. For `Pdf`, any template makes
-  headings appear as plain text. Other formats ignore it.
+  headings appear as plain text. The name does not matter for `Xlsx` and `Pptx`
+  either, but any template changes how `content` is read. `Xlsx` then always
+  splits lines at commas, trims the cells and keeps empty lines as rows. `Pptx`
+  then uses the first line of each slide as its title and keeps Markdown marks
+  such as `#` as text. `Eml` ignores it.
 - `metadata`: when present it must contain `keywords`, `created`, `modified` and
   `properties`. `title`, `author`, `subject`, `description` and
   `last_modified_by` may be left out. The title also sets the file name; for
