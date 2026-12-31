@@ -1110,9 +1110,15 @@ fn xml_attribute(
     Ok((attribute.key.as_ref().to_string(), value.into_owned()))
 }
 
-/// The name of a worksheet part without its folder and extension.
+/// The name of a worksheet part without its folder and extension, which can have
+/// any case.
 fn worksheet_stem(path: &str) -> Option<&str> {
-    path.strip_prefix("xl/worksheets/")?.strip_suffix(".xml")
+    const FOLDER: &str = "xl/worksheets/";
+    const EXTENSION: &str = ".xml";
+    let (folder, name) = path.split_at_checked(FOLDER.len())?;
+    let (stem, extension) = name.split_at_checked(name.len().checked_sub(EXTENSION.len())?)?;
+    (folder.eq_ignore_ascii_case(FOLDER) && extension.eq_ignore_ascii_case(EXTENSION))
+        .then_some(stem)
 }
 
 /// Resolves the target of a workbook relationship to a path in the package.
@@ -1133,25 +1139,30 @@ fn resolve_target(target: &str) -> String {
     folders.join("/")
 }
 
-/// Finds the key of a worksheet part. Part names that differ only by case or by
-/// percent-encoding are the same name, but an exact match goes first.
-fn find_key<'a>(stem: &str, keys: &'a HashMap<String, String>) -> Option<&'a String> {
-    let decoded = decode_part_name(stem);
-    keys.get(stem).or_else(|| keys.get(&decoded)).or_else(|| {
-        let wanted = decoded.to_lowercase();
+/// Part names that differ only by case or by percent-encoding are the same name.
+fn same_part_form(path: &str) -> String {
+    decode_part_name(path).to_lowercase()
+}
+
+/// Finds the key of a worksheet part; an exact match of its path goes first.
+fn find_key<'a>(path: &str, keys: &'a HashMap<String, String>) -> Option<&'a String> {
+    keys.get(path).or_else(|| {
+        let wanted = same_part_form(path);
         keys.iter()
-            .find(|(stem, _)| decode_part_name(stem).to_lowercase() == wanted)
+            .filter(|(part, _)| same_part_form(part) == wanted)
+            .min()
             .map(|(_, key)| key)
     })
 }
 
-/// Replaces the relationship IDs of a loaded workbook with worksheet keys.
-/// `keys` maps the stem of each loaded worksheet part to its key.
-fn link_sheets_to_keys(
-    workbook: &str,
-    relationships: &str,
-    keys: &HashMap<String, String>,
-) -> Result<String> {
+/// A part of the package that the workbook refers to.
+struct Target {
+    path: String,
+    is_worksheet: bool,
+}
+
+/// Reads the relationships of a workbook by their IDs.
+fn parse_targets(relationships: &str) -> Result<HashMap<String, Target>> {
     let mut targets = HashMap::new();
     let mut reader = Reader::from_str(relationships);
     let mut buf = Vec::new();
@@ -1162,25 +1173,39 @@ fn link_sheets_to_keys(
                     .attributes()
                     .map(xml_attribute)
                     .collect::<Result<HashMap<_, _>>>()?;
-                let external = attributes.get("TargetMode").map(String::as_str) == Some("External");
-                if let (false, Some(id), Some(target)) =
-                    (external, attributes.get("Id"), attributes.get("Target"))
+                let attribute = |name: &str| attributes.get(name).map(String::as_str);
+                if attribute("TargetMode") != Some("External")
+                    && let (Some(id), Some(target)) = (attribute("Id"), attribute("Target"))
                 {
-                    targets.insert(id.clone(), target.clone());
+                    let kind = attribute("Type").unwrap_or_default();
+                    targets.insert(
+                        id.to_string(),
+                        Target {
+                            path: resolve_target(target),
+                            is_worksheet: kind.ends_with("/worksheet"),
+                        },
+                    );
                 }
             }
-            Event::Eof => break,
+            Event::Eof => return Ok(targets),
             _ => {}
         }
         buf.clear();
     }
+}
 
+/// Replaces the relationship IDs of a loaded workbook with worksheet keys.
+/// `keys` maps the path of each loaded worksheet part to its key.
+fn link_sheets_to_keys(
+    workbook: &str,
+    targets: &HashMap<String, Target>,
+    keys: &HashMap<String, String>,
+) -> Result<String> {
     let mut sheets = SheetList::parse(workbook)?;
     for sheet in &mut sheets.entries {
-        let key = targets.get(&sheet.relationship_id).and_then(|target| {
-            let path = resolve_target(target);
-            find_key(worksheet_stem(&path)?, keys)
-        });
+        let key = targets
+            .get(&sheet.relationship_id)
+            .and_then(|target| find_key(&target.path, keys));
         // Sheets that are not worksheets, such as chart sheets, are not kept. Their
         // empty key matches no stored worksheet.
         sheet.set_key(key.map_or("", String::as_str));
@@ -1255,6 +1280,18 @@ impl OfficeDocument for XlsxDocument {
             Err(error) => return Err(error),
         };
 
+        let targets = match read_zip_entry(&mut archive, "xl/_rels/workbook.xml.rels") {
+            Ok(relationships) => Some(parse_targets(&relationships)?),
+            Err(_) => None,
+        };
+        // Worksheets are usually in `xl/worksheets`, but can be anywhere.
+        let elsewhere: HashSet<String> = targets
+            .iter()
+            .flat_map(HashMap::values)
+            .filter(|target| target.is_worksheet)
+            .map(|target| same_part_form(&target.path))
+            .collect();
+
         let mut worksheets = HashMap::new();
         let mut keys = HashMap::new();
 
@@ -1263,15 +1300,22 @@ impl OfficeDocument for XlsxDocument {
             let name = file.name()?.into_owned();
             drop(file);
 
-            if let Some(stem) = worksheet_stem(&name) {
+            let stem = worksheet_stem(&name).or_else(|| {
+                let file_name = name.rsplit('/').next()?;
+                let stem = file_name
+                    .rsplit_once('.')
+                    .map_or(file_name, |(stem, _)| stem);
+                elsewhere.contains(&same_part_form(&name)).then_some(stem)
+            });
+            if let Some(stem) = stem {
                 let content = read_zip_entry(&mut archive, &name)?;
                 let key = unused_key(&decode_part_name(stem), &worksheets);
                 worksheets.insert(key.clone(), content);
-                keys.insert(stem.to_string(), key);
+                keys.insert(name, key);
             }
         }
-        if let Ok(relationships) = read_zip_entry(&mut archive, "xl/_rels/workbook.xml.rels") {
-            workbook = link_sheets_to_keys(&workbook, &relationships, &keys)?;
+        if let Some(targets) = &targets {
+            workbook = link_sheets_to_keys(&workbook, targets, &keys)?;
             // Applications do not show a worksheet part that the workbook does not
             // list, so it must not come back as a new sheet.
             let listed: HashSet<_> = SheetList::parse(&workbook)?

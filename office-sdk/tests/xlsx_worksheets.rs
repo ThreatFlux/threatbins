@@ -257,8 +257,12 @@ fn workbook(content: &str, targets: &[(&str, &str)], parts: &[(&str, &str)]) -> 
         ),
     ];
     for (name, value) in parts {
+        let path = match name.strip_prefix("../../") {
+            Some(path) => path.to_string(),
+            None => format!("xl/worksheets/{name}"),
+        };
         files.push((
-            format!("xl/worksheets/{name}"),
+            path,
             format!(
                 r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>{value}</v></c></row></sheetData></worksheet>"#
             ),
@@ -363,6 +367,9 @@ fn every_spelling_of_a_relationship_target_finds_its_part() {
         "/xl/worksheets/sheet1.xml",
         "../xl/./worksheets/sheet1.xml",
         "worksheets/Sheet1.xml",
+        "Worksheets/sheet1.XML",
+        "/XL/WORKSHEETS/SHEET1.XML",
+        "worksheets/sheet%31.xml",
     ] {
         let content = r#"<sheets><sheet name="Budget" sheetId="1" state="hidden" r:id="a"/><sheet name="Notes" sheetId="2" r:id="b"/></sheets>"#;
         let targets = [("a", target), ("b", "worksheets/sheet2.xml")];
@@ -372,9 +379,24 @@ fn every_spelling_of_a_relationship_target_finds_its_part() {
         assert_eq!(doc.get_worksheet_data("Budget").unwrap(), cells("1"));
         let saved = doc.to_bytes().unwrap();
         assert_eq!(names(&saved), ["Budget", "Notes"], "{target}");
+        let reloaded = XlsxDocument::from_bytes(&saved).unwrap();
+        assert_eq!(reloaded.get_worksheet_data("Budget").unwrap(), cells("1"));
+        assert_eq!(reloaded.get_worksheet_data("Notes").unwrap(), cells("2"));
         let saved = part(&saved, "xl/workbook.xml");
         assert!(saved.contains(r#"name="Budget" sheetId="1" state="hidden""#));
     }
+}
+
+#[test]
+fn worksheet_parts_can_have_any_case_and_folder() {
+    let content = r#"<sheets><sheet name="Budget" sheetId="1" r:id="a"/><sheet name="Notes" sheetId="2" r:id="b"/></sheets>"#;
+    let targets = [("a", "worksheets/first.xml"), ("b", "/data/second.xml")];
+    let parts = [("First.XML", "1"), ("../../data/second.xml", "2")];
+    let saved = round_trip(&workbook(content, &targets, &parts));
+    assert_eq!(names(&saved), ["Budget", "Notes"]);
+    let reloaded = XlsxDocument::from_bytes(&saved).unwrap();
+    assert_eq!(reloaded.get_worksheet_data("Budget").unwrap(), cells("1"));
+    assert_eq!(reloaded.get_worksheet_data("Notes").unwrap(), cells("2"));
 }
 
 #[test]
