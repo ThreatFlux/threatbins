@@ -448,8 +448,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("🔒 Step 4: Implementing document security...");
 
     // Set strong password protection
-    let user_password = uuid::Uuid::new_v4().to_string();
-    let owner_password = uuid::Uuid::new_v4().to_string();
+    let password_from = |variable: &str| {
+        std::env::var(variable).unwrap_or_else(|_| uuid::Uuid::new_v4().to_string())
+    };
+    let user_password = password_from("PDF_USER_PASSWORD");
+    let owner_password = password_from("PDF_OWNER_PASSWORD");
     doc.set_password_protection(Some(&user_password), Some(&owner_password));
 
     // Configure restrictive permissions for confidential data
@@ -974,8 +977,8 @@ Runway: 24+ months
     println!("  ✓ Page extraction and document merging capabilities");
 
     println!("\nDocument access instructions:");
-    println!("  📖 User Password: {user_password}");
-    println!("  🔧 Owner Password: {owner_password}");
+    println!("  📖 User password: PDF_USER_PASSWORD, or random if it is not set");
+    println!("  🔧 Owner password: PDF_OWNER_PASSWORD, or random if it is not set");
     println!("  🚫 Permissions: View and print only (copying/editing restricted)");
 
     println!("\nJavaScript features:");
