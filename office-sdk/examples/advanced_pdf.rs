@@ -448,7 +448,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("🔒 Step 4: Implementing document security...");
 
     // Set strong password protection
-    doc.set_password_protection(Some("UserView2024!"), Some("OwnerEdit2024@"));
+    let user_password = uuid::Uuid::new_v4().to_string();
+    let owner_password = uuid::Uuid::new_v4().to_string();
+    doc.set_password_protection(Some(&user_password), Some(&owner_password));
 
     // Configure restrictive permissions for confidential data
     let mut permissions = PermissionFlags::default();
@@ -818,7 +820,7 @@ Runway: 24+ months
 
     // Load the saved file
     let loaded_doc =
-        PdfDocument::from_file_with_password("comprehensive_business_report.pdf", "UserView2024!")?;
+        PdfDocument::from_file_with_password("comprehensive_business_report.pdf", &user_password)?;
     println!("   ✅ Successfully loaded saved PDF file");
 
     // Extract and verify content
@@ -972,8 +974,8 @@ Runway: 24+ months
     println!("  ✓ Page extraction and document merging capabilities");
 
     println!("\nDocument access instructions:");
-    println!("  📖 User Password: UserView2024!");
-    println!("  🔧 Owner Password: OwnerEdit2024@");
+    println!("  📖 User Password: {user_password}");
+    println!("  🔧 Owner Password: {owner_password}");
     println!("  🚫 Permissions: View and print only (copying/editing restricted)");
 
     println!("\nJavaScript features:");

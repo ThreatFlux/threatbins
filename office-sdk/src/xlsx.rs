@@ -200,10 +200,14 @@ impl XlsxDocument {
         doc
     }
 
-    /// Adds a worksheet, or replaces the one already stored under `name`.
+    /// Adds a worksheet, or replaces the one that applications show as `name`.
     ///
     /// Saved worksheets keep the order in which they were added. The empty sheet
     /// of a new document is saved only when nothing else was added.
+    ///
+    /// A new sheet is stored in [`worksheets`](Self::worksheets) under `name`. If a
+    /// loaded sheet with another name already uses that key, as `sheet2` can, the
+    /// loaded sheet moves to a key made from its own name.
     ///
     /// # Errors
     ///
@@ -213,22 +217,45 @@ impl XlsxDocument {
     pub fn add_worksheet(&mut self, name: &str, data: &[Vec<String>]) -> Result<()> {
         let worksheet_xml = self.create_worksheet_xml(data)?;
         let mut sheets = SheetList::parse(&self.workbook)?;
-        if !sheets.entries.iter().any(|sheet| sheet.key() == name) {
-            validate_sheet_name(name)?;
-            let taken = sheets.entries.iter().any(|sheet| {
-                sheet.name.to_lowercase() == name.to_lowercase()
-                    && self.worksheets.contains_key(&sheet.key())
-                    && !self.is_unused_default_sheet(&sheet.key())
-            });
-            if taken {
-                return Err(OfficeError::InvalidFormat(format!(
-                    "The workbook already has a sheet named {name}"
-                )));
-            }
-            sheets.push(name, name);
-            self.workbook = sheets.write(|_, sheet| sheet.relationship_id.clone());
+        sheets.entries.retain(|sheet| {
+            let key = sheet.key();
+            self.worksheets.contains_key(&key) && !self.is_unused_default_sheet(&key)
+        });
+
+        if let Some(sheet) = sheets.entries.iter().find(|sheet| sheet.name == name) {
+            self.worksheets.insert(sheet.key(), worksheet_xml);
+            return Ok(());
         }
-        self.worksheets.insert(name.to_string(), worksheet_xml);
+        validate_sheet_name(name)?;
+        if sheets
+            .entries
+            .iter()
+            .any(|sheet| sheet.name.to_lowercase() == name.to_lowercase())
+        {
+            return Err(OfficeError::InvalidFormat(format!(
+                "The workbook already has a sheet named {name}"
+            )));
+        }
+
+        let mut moved = None;
+        if let Some(sheet) = sheets.entries.iter_mut().find(|sheet| sheet.key() == name) {
+            let mut key = sheet.name.clone();
+            let mut number = 2;
+            while self.worksheets.contains_key(&key) {
+                key = format!("{}-{number}", sheet.name);
+                number += 1;
+            }
+            sheet.set_key(&key);
+            moved = Some(key);
+        }
+        sheets.push(name, name);
+        let workbook = sheets.write(|_, sheet| sheet.relationship_id.clone());
+
+        self.workbook = workbook;
+        let previous = self.worksheets.insert(name.to_string(), worksheet_xml);
+        if let (Some(key), Some(previous)) = (moved, previous) {
+            self.worksheets.insert(key, previous);
+        }
         Ok(())
     }
 
@@ -457,10 +484,20 @@ impl XlsxDocument {
         )
     }
 
+    /// Reads a worksheet by its key in [`worksheets`](Self::worksheets) or, when no
+    /// key matches, by the name that applications show.
     pub fn get_worksheet_data(&self, sheet_name: &str) -> Result<Vec<Vec<String>>> {
         let worksheet_xml = self
             .worksheets
             .get(sheet_name)
+            .or_else(|| {
+                let sheets = SheetList::parse(&self.workbook).ok()?;
+                let sheet = sheets
+                    .entries
+                    .iter()
+                    .find(|sheet| sheet.name == sheet_name)?;
+                self.worksheets.get(&sheet.key())
+            })
             .ok_or_else(|| OfficeError::MissingFile(format!("Worksheet: {}", sheet_name)))?;
 
         self.parse_worksheet_data(worksheet_xml)
@@ -801,6 +838,10 @@ impl SheetEntry {
             None => self.relationship_id.replacen("rId", "sheet", 1),
         }
     }
+
+    fn set_key(&mut self, key: &str) {
+        self.relationship_id = format!("{SHEET_KEY_PREFIX}{key}");
+    }
 }
 
 /// The `<sheets>` element of a workbook and the XML around it.
@@ -918,8 +959,18 @@ fn xml_attribute(
     Ok((attribute.key.as_ref().to_string(), value.into_owned()))
 }
 
+/// The name of a worksheet part without its folder and extension.
+fn worksheet_stem(path: &str) -> Option<&str> {
+    path.strip_prefix("xl/worksheets/")?.strip_suffix(".xml")
+}
+
 /// Replaces the relationship IDs of a loaded workbook with worksheet keys.
-fn link_sheets_to_keys(workbook: &str, relationships: &str) -> Result<String> {
+/// `keys` maps the stem of each loaded worksheet part to its key.
+fn link_sheets_to_keys(
+    workbook: &str,
+    relationships: &str,
+    keys: &HashMap<String, String>,
+) -> Result<String> {
     let mut targets = HashMap::new();
     let mut reader = Reader::from_str(relationships);
     let mut buf = Vec::new();
@@ -942,15 +993,17 @@ fn link_sheets_to_keys(workbook: &str, relationships: &str) -> Result<String> {
 
     let mut sheets = SheetList::parse(workbook)?;
     for sheet in &mut sheets.entries {
-        let key = targets
-            .get(&sheet.relationship_id)
-            .map(|target| target.strip_prefix("/xl/").unwrap_or(target))
-            .and_then(|target| target.strip_prefix("worksheets/"))
-            .and_then(|target| target.strip_suffix(".xml"))
-            .map(decode_part_name);
+        let key = targets.get(&sheet.relationship_id).and_then(|target| {
+            let path = match target.strip_prefix('/') {
+                Some(path) => path.to_string(),
+                None => format!("xl/{target}"),
+            };
+            let stem = worksheet_stem(&path)?;
+            keys.get(stem).or_else(|| keys.get(&decode_part_name(stem)))
+        });
         // Sheets that are not worksheets, such as chart sheets, are not kept. Their
         // empty key matches no stored worksheet.
-        sheet.relationship_id = format!("{SHEET_KEY_PREFIX}{}", key.unwrap_or_default());
+        sheet.set_key(key.map_or("", String::as_str));
     }
     Ok(sheets.write(|_, sheet| sheet.relationship_id.clone()))
 }
@@ -1011,9 +1064,6 @@ impl OfficeDocument for XlsxDocument {
         validate_office_format(&mut archive, &["xl/workbook.xml", "[Content_Types].xml"])?;
 
         let mut workbook = read_zip_entry(&mut archive, "xl/workbook.xml")?;
-        if let Ok(relationships) = read_zip_entry(&mut archive, "xl/_rels/workbook.xml.rels") {
-            workbook = link_sheets_to_keys(&workbook, &relationships)?;
-        }
         let shared_strings = read_zip_entry(&mut archive, "xl/sharedStrings.xml").ok();
         let styles = read_zip_entry(&mut archive, "xl/styles.xml").ok();
         let relationships = read_zip_entry(&mut archive, "_rels/.rels").ok();
@@ -1026,18 +1076,25 @@ impl OfficeDocument for XlsxDocument {
         };
 
         let mut worksheets = HashMap::new();
+        let mut keys = HashMap::new();
 
         for i in 0..archive.len() {
             let file = archive.by_index(i)?;
             let name = file.name()?.into_owned();
+            drop(file);
 
-            if name.starts_with("xl/worksheets/") && name.ends_with(".xml") {
-                drop(file);
+            if let Some(stem) = worksheet_stem(&name) {
                 let content = read_zip_entry(&mut archive, &name)?;
-                let sheet_name =
-                    decode_part_name(&name.replace("xl/worksheets/", "").replace(".xml", ""));
-                worksheets.insert(sheet_name, content);
+                let mut key = decode_part_name(stem);
+                if worksheets.contains_key(&key) {
+                    key = stem.to_string();
+                }
+                worksheets.insert(key.clone(), content);
+                keys.insert(stem.to_string(), key);
             }
+        }
+        if let Ok(relationships) = read_zip_entry(&mut archive, "xl/_rels/workbook.xml.rels") {
+            workbook = link_sheets_to_keys(&workbook, &relationships, &keys)?;
         }
 
         if worksheets.is_empty() {

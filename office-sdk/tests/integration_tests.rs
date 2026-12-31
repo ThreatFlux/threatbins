@@ -3259,7 +3259,9 @@ fn test_pdf_comprehensive_document() {
         .unwrap(); // Highlight total
 
     // Add security
-    doc.set_password_protection(Some("view123"), Some("edit456"));
+    let user_password = uuid::Uuid::new_v4().to_string();
+    let owner_password = uuid::Uuid::new_v4().to_string();
+    doc.set_password_protection(Some(&user_password), Some(&owner_password));
     let mut permissions = PermissionFlags::default();
     permissions.allow_modify_contents = false;
     permissions.allow_copy = false;
@@ -3335,7 +3337,7 @@ fn test_pdf_comprehensive_document() {
     assert!(stats.total_text_length > 100);
 
     // Parse and verify round-trip
-    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, "view123").unwrap();
+    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, &user_password).unwrap();
     assert_eq!(parsed_doc.title, "Advanced PDF Feature Demonstration");
     assert_eq!(parsed_doc.author, "Comprehensive Test Author");
     assert_eq!(parsed_doc.pages.len(), 3);
@@ -3732,7 +3734,8 @@ fn test_pdf_advanced_features_integration() {
     .unwrap();
 
     // Set security
-    doc.set_password_protection(Some("test123"), None);
+    let user_password = uuid::Uuid::new_v4().to_string();
+    doc.set_password_protection(Some(&user_password), None);
 
     // Generate and verify
     let bytes = doc.to_bytes().unwrap();
@@ -3755,7 +3758,7 @@ fn test_pdf_advanced_features_integration() {
     assert!(stats.total_text_length > 50);
 
     // Test round-trip
-    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, "test123").unwrap();
+    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, &user_password).unwrap();
     assert_eq!(parsed_doc.title, "Integration Test Document");
     assert_eq!(parsed_doc.author, "PDF SDK Integration Test");
     assert_eq!(parsed_doc.pages.len(), 2);

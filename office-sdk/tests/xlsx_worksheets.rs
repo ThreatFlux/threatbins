@@ -94,6 +94,25 @@ fn applications_find_every_added_sheet_in_order() {
 }
 
 #[test]
+fn names_that_look_like_part_names_stay_apart() {
+    let added = ["Sales", "Sales.xml", "sales%2Exml", "xl"];
+    let mut doc = XlsxDocument::new();
+    for name in added {
+        doc.add_worksheet(name, &cells(&format!("in {name}")))
+            .unwrap();
+    }
+
+    let bytes = doc.to_bytes().unwrap();
+    assert_eq!(names(&bytes), added);
+    let parsed = XlsxDocument::from_bytes(&bytes).unwrap();
+    assert_eq!(parsed.worksheets.len(), added.len());
+    for name in added {
+        let expected = cells(&format!("in {name}"));
+        assert_eq!(parsed.get_worksheet_data(name).unwrap(), expected);
+    }
+}
+
+#[test]
 fn a_new_workbook_keeps_its_empty_sheet() {
     assert_eq!(names(&XlsxDocument::new().to_bytes().unwrap()), ["Sheet1"]);
 }
@@ -141,8 +160,43 @@ fn a_loaded_workbook_keeps_names_order_and_visibility() {
 
     let mut doc = XlsxDocument::from_bytes(&writer.finish().unwrap().into_inner()).unwrap();
     assert_eq!(doc.get_worksheet_data("sheet2").unwrap(), cells("2"));
+    assert_eq!(doc.get_worksheet_data("Totals").unwrap(), cells("2"));
     doc.add_worksheet("Notes", &cells("3")).unwrap();
     assert!(doc.add_worksheet("totals", &cells("4")).is_err());
+
+    // The name of a new sheet can be the key of a loaded one.
+    let mut changed = doc.clone();
+    changed.add_worksheet("sheet2", &cells("5")).unwrap();
+    assert_eq!(changed.get_worksheet_data("sheet2").unwrap(), cells("5"));
+    assert_eq!(changed.get_worksheet_data("Totals").unwrap(), cells("2"));
+    changed.add_worksheet("Totals", &cells("6")).unwrap();
+    changed.add_worksheet("sheet2", &cells("7")).unwrap();
+    let bytes = changed.to_bytes().unwrap();
+    let sheets = sheets_seen_by_applications(&bytes);
+    let expected = [
+        ("Totals", "6"),
+        ("Raw", "1"),
+        ("Notes", "3"),
+        ("sheet2", "7"),
+    ];
+    assert_eq!(sheets.len(), expected.len());
+    let reloaded = XlsxDocument::from_bytes(&bytes).unwrap();
+    for ((name, xml), (expected_name, value)) in sheets.iter().zip(expected) {
+        assert_eq!(name, expected_name);
+        assert!(xml.contains(&format!("<v>{value}</v>")), "{name}");
+        assert_eq!(reloaded.get_worksheet_data(name).unwrap(), cells(value));
+    }
+
+    // Replacing by the shown name keeps the sheet's place.
+    let mut replaced = doc.clone();
+    replaced.add_worksheet("Totals", &cells("8")).unwrap();
+    let bytes = replaced.to_bytes().unwrap();
+    assert_eq!(names(&bytes), ["Totals", "Raw", "Notes"]);
+    assert!(
+        sheets_seen_by_applications(&bytes)[0]
+            .1
+            .contains("<v>8</v>")
+    );
 
     let bytes = doc.to_bytes().unwrap();
     assert_eq!(names(&bytes), ["Totals", "Raw", "Notes"]);

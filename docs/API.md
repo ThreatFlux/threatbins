@@ -66,10 +66,12 @@ text with Windows line endings stays on one slide.
 Two fields are optional:
 
 - `template`: `business`, `report` or `letter` for `Docx`, and `documentation`,
-  `readme`, `blog` or `notes` for `Markdown`. Other formats ignore it.
+  `readme`, `blog` or `notes` for `Markdown`. For `Pdf`, any template makes
+  headings appear as plain text. Other formats ignore it.
 - `metadata`: when present it must contain `keywords`, `created`, `modified` and
   `properties`. `title`, `author`, `subject`, `description` and
-  `last_modified_by` may be left out. The title also sets the file name.
+  `last_modified_by` may be left out. The title also sets the file name; for
+  `Eml`, the subject does when there is one.
 
 ```json
 {
@@ -103,7 +105,8 @@ curl -X POST http://localhost:3030/batch \
 
 `content` is the source file as an array of byte values, not a string. The
 conversion goes through the document's plain text, so formatting, images and
-tables are not carried over. This converts the Markdown text `# Hi` to PDF:
+tables are not carried over. When both formats are the same, the original bytes
+come back unchanged. This converts the Markdown text `# Hi` to PDF:
 
 ```bash
 curl -X POST http://localhost:3030/convert \
