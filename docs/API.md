@@ -114,10 +114,11 @@ curl -X POST http://localhost:3030/convert \
 
 ## Download a file
 
-Use the `download_url` from the answer:
+Use the `download_url` from the answer, here the one from the example above:
 
 ```bash
-curl http://localhost:3030/download/<id> -o document.pdf
+download_url="/download/79892218-94a7-4622-8e02-a6375c0b2bca"
+curl "http://localhost:3030${download_url}" -o document.pdf
 ```
 
 The content type is always `application/octet-stream`. An unknown ID returns

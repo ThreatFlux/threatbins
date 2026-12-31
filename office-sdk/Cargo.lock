@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "office-sdk"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
