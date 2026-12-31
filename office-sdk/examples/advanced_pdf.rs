@@ -817,7 +817,8 @@ Runway: 24+ months
     println!("\n🔄 Step 11: Testing round-trip compatibility...");
 
     // Load the saved file
-    let loaded_doc = PdfDocument::from_file("comprehensive_business_report.pdf")?;
+    let loaded_doc =
+        PdfDocument::from_file_with_password("comprehensive_business_report.pdf", "UserView2024!")?;
     println!("   ✅ Successfully loaded saved PDF file");
 
     // Extract and verify content

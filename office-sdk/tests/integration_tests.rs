@@ -1668,7 +1668,7 @@ fn test_xlsx_comprehensive_document() {
     assert_eq!(parsed_doc.title, "Comprehensive XLSX Test");
 
     // Verify content
-    assert_eq!(parsed_doc.worksheets.len(), 3); // 2 added + default
+    assert_eq!(parsed_doc.worksheets.len(), 2); // The unused default sheet is not saved
 
     // Verify data extraction
     let text = parsed_doc.get_text().unwrap();
@@ -1679,7 +1679,7 @@ fn test_xlsx_comprehensive_document() {
 
     // Verify statistics
     let stats = parsed_doc.get_document_stats();
-    assert_eq!(stats.worksheet_count, 3);
+    assert_eq!(stats.worksheet_count, 2);
     assert!(stats.has_vba);
     assert!(stats.total_cells > 10);
 }
@@ -3335,7 +3335,7 @@ fn test_pdf_comprehensive_document() {
     assert!(stats.total_text_length > 100);
 
     // Parse and verify round-trip
-    let parsed_doc = PdfDocument::from_bytes(&bytes).unwrap();
+    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, "view123").unwrap();
     assert_eq!(parsed_doc.title, "Advanced PDF Feature Demonstration");
     assert_eq!(parsed_doc.author, "Comprehensive Test Author");
     assert_eq!(parsed_doc.pages.len(), 3);
@@ -3755,7 +3755,7 @@ fn test_pdf_advanced_features_integration() {
     assert!(stats.total_text_length > 50);
 
     // Test round-trip
-    let parsed_doc = PdfDocument::from_bytes(&bytes).unwrap();
+    let parsed_doc = PdfDocument::from_bytes_with_password(&bytes, "test123").unwrap();
     assert_eq!(parsed_doc.title, "Integration Test Document");
     assert_eq!(parsed_doc.author, "PDF SDK Integration Test");
     assert_eq!(parsed_doc.pages.len(), 2);

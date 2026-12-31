@@ -200,6 +200,8 @@ match DocxDocument::from_file("missing.docx") {
 
 `XlsxDocument` provides `add_worksheet(name, data)`,
 `get_worksheet_data(name)`, `get_text()` and setters for the document properties.
+Saved worksheets keep the order in which they were added, and names follow the
+rules of spreadsheet applications: 1 to 31 characters without `[ ] : * ? / \`.
 
 ### PPTX
 
@@ -215,6 +217,13 @@ match DocxDocument::from_file("missing.docx") {
 `PdfDocument` provides `add_a4_page()` and other page sizes, `add_text(...)`,
 `add_heading(...)`, `add_table(...)`, `add_rectangle(...)`, `add_line(...)` and
 `get_text()`.
+
+`set_password_protection(user, owner)` encrypts the saved file, and
+`set_encryption_level(...)` and `set_permissions(...)` choose the cipher and what
+readers allow. The default is AES-128; choose `EncryptionLevel::Aes256Bit` unless
+old readers must open the file. `from_file_with_password` and
+`from_bytes_with_password` read a protected file. If the protection cannot be
+applied, `save` returns an error and writes nothing.
 
 ### EML
 
@@ -235,12 +244,11 @@ the saved file, or other applications do not show them:
 
 - **PDF:** the writer saves text, table cell text, rectangles and lines, always in
   Helvetica. Images, other shapes, bookmarks, annotations, form fields,
-  attachments, JavaScript and layers are not saved. `set_password_protection` and
-  `set_encryption_level` have no effect on the file: **it is saved unencrypted**.
-- **XLSX:** the workbook lists only the worksheet named `sheet1`. Worksheets added
-  under another name are stored and can be read back with this SDK, but
-  spreadsheet applications show an empty first sheet instead. Charts, tables,
-  images and page setup are not saved.
+  attachments, JavaScript and layers are not saved. Permissions are saved only
+  together with a password. Versions before 0.7.2 ignored the password and saved
+  the file unencrypted.
+- **XLSX:** charts, tables, images and page setup are not saved. Loading a file and
+  saving it again drops its chart sheets.
 - **DOCX:** page size, orientation and margins are not saved. Styles, numbering,
   images and VBA projects are stored in the archive without the relationships that
   connect them to the text, so headings and lists open as plain paragraphs and

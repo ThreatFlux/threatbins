@@ -2,12 +2,17 @@ use crate::OfficeDocument;
 use crate::Timestamp;
 use crate::error::{OfficeError, Result};
 use ::image::ImageReader;
-use ::lopdf::Document as LoDocument;
+use ::lopdf::encryption::PasswordAlgorithm;
+use ::lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
+use ::lopdf::{
+    Document as LoDocument, EncryptionState, EncryptionVersion, LoadOptions, Permissions,
+};
 use printpdf::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Comprehensive PDF document with advanced features matching other Office formats
@@ -1985,6 +1990,23 @@ impl PdfDocument {
     }
 
     // Security methods (comprehensive PDF security)
+
+    /// Encrypts the saved file with a user password, an owner password or both.
+    ///
+    /// The user password is needed to open the file. The owner password opens it
+    /// without the restrictions from [`set_permissions`](Self::set_permissions).
+    ///
+    /// - With only an owner password, anyone can open the file, and readers apply
+    ///   the permissions.
+    /// - With only a user password, the same password is also the owner password,
+    ///   so the permissions do not restrict whoever knows it.
+    /// - An empty password counts as no password. Passing `None` for both removes
+    ///   the protection.
+    ///
+    /// The encryption happens in `to_bytes` and `save`, which return an error
+    /// instead of writing an unprotected file when the protection cannot be
+    /// applied: when both passwords are empty, or when the
+    /// [encryption level](Self::set_encryption_level) cannot represent one of them.
     pub fn set_password_protection(
         &mut self,
         user_password: Option<&str>,
@@ -1997,11 +2019,21 @@ impl PdfDocument {
         self.modified = Timestamp::now();
     }
 
+    /// Sets what readers allow without the owner password.
+    ///
+    /// Permissions are part of the encryption, so they are saved only together with
+    /// [`set_password_protection`](Self::set_password_protection). PDF readers
+    /// enforce them voluntarily.
     pub fn set_permissions(&mut self, permissions: PermissionFlags) {
         self.security_settings.permissions = permissions;
         self.modified = Timestamp::now();
     }
 
+    /// Chooses the cipher for [`set_password_protection`](Self::set_password_protection).
+    ///
+    /// The default is AES-128. Prefer [`EncryptionLevel::Aes256Bit`] unless old
+    /// readers must open the file: it is the only level that accepts passwords with
+    /// any Unicode characters. The RC4 levels are weak and exist for old readers.
     pub fn set_encryption_level(&mut self, level: EncryptionLevel) {
         self.security_settings.encryption_level = level;
         self.modified = Timestamp::now();
@@ -2216,6 +2248,7 @@ impl PdfDocument {
         let mut new_doc = PdfDocument::new();
         new_doc.title = format!("{} - Extracted Pages", self.title);
         new_doc.author = self.author.clone();
+        new_doc.security_settings = self.security_settings.clone();
 
         for &index in page_indices {
             if index < self.pages.len() {
@@ -2312,16 +2345,34 @@ impl PdfDocument {
     }
 }
 
-impl OfficeDocument for PdfDocument {
-    fn from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
+impl PdfDocument {
+    /// Reads a password-protected PDF with its user or owner password.
+    ///
+    /// The passwords are not kept in the document. To save it, call
+    /// [`set_password_protection`](Self::set_password_protection) with new
+    /// passwords, or with `None` for both to save it without protection.
+    pub fn from_file_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let data = fs::read(path)?;
-        Self::from_bytes(&data)
+        Self::from_bytes_with_password(&data, password)
     }
 
-    fn from_bytes(data: &[u8]) -> Result<Self> {
-        // Parse PDF using lopdf for comprehensive parsing
-        let lopdf_doc = LoDocument::load_mem(data)
-            .map_err(|e| OfficeError::InvalidFormat(format!("PDF parsing error: {}", e)))?;
+    /// Reads a password-protected PDF from memory. See
+    /// [`from_file_with_password`](Self::from_file_with_password).
+    pub fn from_bytes_with_password(data: &[u8], password: &str) -> Result<Self> {
+        let lopdf_doc =
+            LoDocument::load_mem_with_options(data, LoadOptions::with_password(password))
+                .map_err(|e| OfficeError::InvalidFormat(format!("PDF parsing error: {}", e)))?;
+        Self::from_lopdf(lopdf_doc)
+    }
+
+    fn from_lopdf(lopdf_doc: LoDocument) -> Result<Self> {
+        if lopdf_doc.is_encrypted() {
+            return Err(OfficeError::InvalidFormat(
+                "The PDF is encrypted and needs a password; use from_file_with_password or \
+                 from_bytes_with_password"
+                    .to_string(),
+            ));
+        }
 
         let mut pdf_doc = PdfDocument::new();
 
@@ -2440,15 +2491,163 @@ impl OfficeDocument for PdfDocument {
             }
         }
 
-        // Check if document is encrypted
-        if lopdf_doc.is_encrypted() {
-            pdf_doc.security_settings.encryption_enabled = true;
-        }
+        // The passwords are not kept, so saving asks for new ones or for the
+        // protection to be removed.
+        pdf_doc.security_settings.encryption_enabled = lopdf_doc.was_encrypted();
 
         // Set modification time
         pdf_doc.modified = Timestamp::now();
 
         Ok(pdf_doc)
+    }
+
+    /// Encrypts a finished PDF as the security settings ask.
+    fn encrypt(&self, data: &[u8]) -> Result<Vec<u8>> {
+        fn failed(reason: impl std::fmt::Display) -> OfficeError {
+            OfficeError::InvalidFormat(format!("Cannot protect the PDF: {reason}"))
+        }
+
+        let settings = &self.security_settings;
+        let given = |password: &Option<String>| password.clone().filter(|text| !text.is_empty());
+        let (user_password, owner_password) = match (
+            given(&settings.user_password),
+            given(&settings.owner_password),
+        ) {
+            (Some(user), Some(owner)) => (user, owner),
+            // An empty owner password would let anyone open the file as its owner.
+            (Some(user), None) => (user.clone(), user),
+            (None, Some(owner)) => (String::new(), owner),
+            (None, None) => {
+                return Err(failed(
+                    "encryption is on without a password; set one with set_password_protection, \
+                     or call it with None for both to save without protection",
+                ));
+            }
+        };
+
+        let mut document = LoDocument::load_mem(data).map_err(failed)?;
+        let permissions = settings.permissions.to_lopdf();
+        let standard_filter = |filter: Arc<dyn CryptFilter>| {
+            (
+                BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+                b"StdCF".to_vec(),
+            )
+        };
+
+        let (version, state) = match settings.encryption_level {
+            EncryptionLevel::Rc4_40Bit => (
+                "1.4",
+                EncryptionState::try_from(EncryptionVersion::V1 {
+                    document: &document,
+                    owner_password: &owner_password,
+                    user_password: &user_password,
+                    permissions,
+                }),
+            ),
+            EncryptionLevel::Rc4_128Bit => (
+                "1.4",
+                EncryptionState::try_from(EncryptionVersion::V2 {
+                    document: &document,
+                    owner_password: &owner_password,
+                    user_password: &user_password,
+                    key_length: 128,
+                    permissions,
+                }),
+            ),
+            EncryptionLevel::Aes128Bit => {
+                let (crypt_filters, name) = standard_filter(Arc::new(Aes128CryptFilter));
+                (
+                    "1.6",
+                    EncryptionState::try_from(EncryptionVersion::V4 {
+                        document: &document,
+                        encrypt_metadata: settings.metadata_encrypted,
+                        crypt_filters,
+                        stream_filter: name.clone(),
+                        string_filter: name,
+                        owner_password: &owner_password,
+                        user_password: &user_password,
+                        permissions,
+                    }),
+                )
+            }
+            EncryptionLevel::Aes256Bit => {
+                let (crypt_filters, name) = standard_filter(Arc::new(Aes256CryptFilter));
+                let mut file_encryption_key = [0u8; 32];
+                getrandom::fill(&mut file_encryption_key).map_err(failed)?;
+                (
+                    "2.0",
+                    EncryptionState::try_from(EncryptionVersion::V5 {
+                        encrypt_metadata: settings.metadata_encrypted,
+                        crypt_filters,
+                        file_encryption_key: &file_encryption_key,
+                        stream_filter: name.clone(),
+                        string_filter: name,
+                        owner_password: &owner_password,
+                        user_password: &user_password,
+                        permissions,
+                    }),
+                )
+            }
+        };
+        let state = state.map_err(failed)?;
+        document.encrypt(&state).map_err(failed)?;
+        document.version = version.to_string();
+
+        // Before AES-256, lopdf drops characters that PDFDocEncoding lacks. The file
+        // would then open with a shorter password, or with none at all.
+        let algorithm = PasswordAlgorithm::try_from(&document).map_err(failed)?;
+        for password in [&user_password, &owner_password] {
+            let encoded = algorithm.sanitize_password(password).map_err(failed)?;
+            let lossless = match settings.encryption_level {
+                EncryptionLevel::Aes256Bit => encoded.is_empty() == password.is_empty(),
+                _ => encoded.len() == password.encode_utf16().count(),
+            };
+            if !lossless {
+                return Err(failed(
+                    "a password has characters that this encryption level cannot store; \
+                     use other characters or AES-256",
+                ));
+            }
+        }
+
+        let mut encrypted = Vec::new();
+        document.save_to(&mut encrypted)?;
+        Ok(encrypted)
+    }
+}
+
+impl PermissionFlags {
+    fn to_lopdf(&self) -> Permissions {
+        let mut permissions = Permissions::empty();
+        permissions.set(Permissions::PRINTABLE, self.allow_printing);
+        permissions.set(Permissions::MODIFIABLE, self.allow_modify_contents);
+        permissions.set(Permissions::COPYABLE, self.allow_copy);
+        permissions.set(Permissions::ANNOTABLE, self.allow_modify_annotations);
+        permissions.set(Permissions::FILLABLE, self.allow_fill_forms);
+        permissions.set(
+            Permissions::COPYABLE_FOR_ACCESSIBILITY,
+            self.allow_extract_for_accessibility,
+        );
+        permissions.set(Permissions::ASSEMBLABLE, self.allow_assemble);
+        permissions.set(
+            Permissions::PRINTABLE_IN_HIGH_QUALITY,
+            self.allow_print_high_quality,
+        );
+        permissions
+    }
+}
+
+impl OfficeDocument for PdfDocument {
+    fn from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let data = fs::read(path)?;
+        Self::from_bytes(&data)
+    }
+
+    fn from_bytes(data: &[u8]) -> Result<Self> {
+        // Parse PDF using lopdf for comprehensive parsing
+        let lopdf_doc = LoDocument::load_mem(data)
+            .map_err(|e| OfficeError::InvalidFormat(format!("PDF parsing error: {}", e)))?;
+        Self::from_lopdf(lopdf_doc)
     }
 
     fn to_bytes(&self) -> Result<Vec<u8>> {
@@ -2650,7 +2849,15 @@ impl OfficeDocument for PdfDocument {
         document.with_pages(pages);
 
         let mut warnings = Vec::new();
-        Ok(document.save(&PdfSaveOptions::default(), &mut warnings))
+        let data = document.save(&PdfSaveOptions::default(), &mut warnings);
+        let settings = &self.security_settings;
+        if settings.encryption_enabled
+            || settings.user_password.is_some()
+            || settings.owner_password.is_some()
+        {
+            return self.encrypt(&data);
+        }
+        Ok(data)
     }
 
     fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
