@@ -1144,15 +1144,20 @@ fn same_part_form(path: &str) -> String {
     decode_part_name(path).to_lowercase()
 }
 
-/// Finds the key of a worksheet part; an exact match of its path goes first.
+/// Finds the key of a worksheet part. Different parts can have names that decode
+/// alike, so the name as written goes first: exactly, then in any case.
 fn find_key<'a>(path: &str, keys: &'a HashMap<String, String>) -> Option<&'a String> {
-    keys.get(path).or_else(|| {
-        let wanted = same_part_form(path);
+    let find = |form: fn(&str) -> String| {
+        let wanted = form(path);
         keys.iter()
-            .filter(|(part, _)| same_part_form(part) == wanted)
+            .filter(|(part, _)| form(part) == wanted)
             .min()
             .map(|(_, key)| key)
-    })
+    };
+    keys.get(path)
+        .or_else(|| find(str::to_lowercase))
+        .or_else(|| find(decode_part_name))
+        .or_else(|| find(same_part_form))
 }
 
 /// A part of the package that the workbook refers to.

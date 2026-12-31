@@ -285,18 +285,26 @@ fn round_trip(bytes: &[u8]) -> Vec<u8> {
 #[test]
 fn part_names_that_decode_alike_stay_apart_in_any_order() {
     let content = r#"<sheets><sheet name="Encoded" sheetId="1" r:id="a"/><sheet name="Plain" sheetId="2" r:id="b"/><sheet name="Numbered" sheetId="3" r:id="c"/></sheets>"#;
-    let targets = [
+    let mut targets = [
         ("a", "worksheets/A%2BB.xml"),
         ("b", "worksheets/A+B.xml"),
         ("c", "worksheets/A+B-2.xml"),
     ];
     let parts = [("A%2BB.xml", "1"), ("A+B.xml", "2"), ("A+B-2.xml", "3")];
-    for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1], [0, 2, 1]] {
-        let saved = round_trip(&workbook(content, &targets, &order.map(|i| parts[i])));
-        assert_eq!(names(&saved), ["Encoded", "Plain", "Numbered"], "{order:?}");
-        let reloaded = XlsxDocument::from_bytes(&saved).unwrap();
-        for (name, value) in [("Encoded", "1"), ("Plain", "2"), ("Numbered", "3")] {
-            assert_eq!(reloaded.get_worksheet_data(name).unwrap(), cells(value));
+    for plain in [
+        "worksheets/A+B.xml",
+        "Worksheets/A+B.xml",
+        "worksheets/a+b.XML",
+    ] {
+        targets[1].1 = plain;
+        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1], [0, 2, 1]] {
+            let saved = round_trip(&workbook(content, &targets, &order.map(|i| parts[i])));
+            let shown = names(&saved);
+            assert_eq!(shown, ["Encoded", "Plain", "Numbered"], "{plain} {order:?}");
+            let reloaded = XlsxDocument::from_bytes(&saved).unwrap();
+            for (name, value) in shown.iter().zip(["1", "2", "3"]) {
+                assert_eq!(reloaded.get_worksheet_data(name).unwrap(), cells(value));
+            }
         }
     }
 }
