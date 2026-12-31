@@ -987,7 +987,7 @@ Runway: 24+ months
 
     println!("\nDocument access instructions:");
     println!("  📖 User password: the value of PDF_USER_PASSWORD");
-    println!("  🔧 Owner password: PDF_OWNER_PASSWORD, or random if it is not set");
+    println!("  🔧 Owner password: PDF_OWNER_PASSWORD, or random if it is not set or empty");
     println!("  🚫 Permissions: View and print only (copying/editing restricted)");
 
     println!("\nJavaScript features:");
