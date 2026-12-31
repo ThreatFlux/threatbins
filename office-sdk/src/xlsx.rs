@@ -5,8 +5,12 @@ use crate::utils::{
     decode_xml_reference, decode_xml_text, read_zip_entry, read_zip_entry_bytes,
     validate_office_format,
 };
-use quick_xml::{Reader, events::Event};
-use std::collections::HashMap;
+use quick_xml::{
+    Reader,
+    events::attributes::{AttrError, Attribute},
+    events::{BytesStart, Event},
+};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
@@ -196,10 +200,86 @@ impl XlsxDocument {
         doc
     }
 
+    /// Adds a worksheet, or replaces the one already stored under `name`.
+    ///
+    /// Saved worksheets keep the order in which they were added. The empty sheet
+    /// of a new document is saved only when nothing else was added.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when spreadsheet applications would reject `name`: it is
+    /// empty, longer than 31 characters, contains one of `[ ] : * ? / \\`, starts or
+    /// ends with an apostrophe, or differs from another sheet only by case.
     pub fn add_worksheet(&mut self, name: &str, data: &[Vec<String>]) -> Result<()> {
         let worksheet_xml = self.create_worksheet_xml(data)?;
+        let mut sheets = SheetList::parse(&self.workbook)?;
+        if !sheets.entries.iter().any(|sheet| sheet.key() == name) {
+            validate_sheet_name(name)?;
+            let taken = sheets.entries.iter().any(|sheet| {
+                sheet.name.to_lowercase() == name.to_lowercase()
+                    && self.worksheets.contains_key(&sheet.key())
+                    && !self.is_unused_default_sheet(&sheet.key())
+            });
+            if taken {
+                return Err(OfficeError::InvalidFormat(format!(
+                    "The workbook already has a sheet named {name}"
+                )));
+            }
+            sheets.push(name, name);
+            self.workbook = sheets.write(|_, sheet| sheet.relationship_id.clone());
+        }
         self.worksheets.insert(name.to_string(), worksheet_xml);
         Ok(())
+    }
+
+    fn is_unused_default_sheet(&self, key: &str) -> bool {
+        key == DEFAULT_SHEET_KEY
+            && self.worksheets.get(key).map(String::as_str)
+                == Some(Self::default_worksheet_xml().as_str())
+    }
+
+    /// Lists every stored worksheet in the workbook, in saving order.
+    fn sheets_to_save(&self) -> Result<SheetList<'_>> {
+        let mut sheets = SheetList::parse(&self.workbook)?;
+        let mut seen = HashSet::new();
+        sheets.entries.retain(|sheet| {
+            let key = sheet.key();
+            self.worksheets.contains_key(&key) && seen.insert(key)
+        });
+
+        // `worksheets` is public, so it can hold sheets the workbook does not list.
+        let mut unlisted: Vec<_> = self
+            .worksheets
+            .keys()
+            .filter(|key| !seen.contains(*key))
+            .collect();
+        unlisted.sort();
+        for key in unlisted {
+            validate_sheet_name(key)?;
+            sheets.push(key, key);
+        }
+
+        if sheets.entries.len() > 1 {
+            sheets
+                .entries
+                .retain(|sheet| !self.is_unused_default_sheet(&sheet.key()));
+        }
+
+        if sheets.entries.is_empty() {
+            return Err(OfficeError::InvalidFormat(
+                "A workbook needs at least one worksheet".to_string(),
+            ));
+        }
+        let mut names = HashSet::new();
+        for sheet in &sheets.entries {
+            if !names.insert(sheet.name.to_lowercase()) {
+                return Err(OfficeError::InvalidFormat(format!(
+                    "The workbook has more than one sheet named {}",
+                    sheet.name
+                )));
+            }
+        }
+        Ok(sheets)
     }
 
     pub fn set_author(&mut self, author: &str) {
@@ -400,7 +480,8 @@ impl XlsxDocument {
                 let col_letter = self.number_to_column(col_idx + 1);
                 let cell_ref = format!("{}{}", col_letter, row_idx + 1);
 
-                if cell_value.parse::<f64>().is_ok() {
+                // Rust also parses "NaN" and "inf", which are text in a spreadsheet.
+                if cell_value.parse::<f64>().is_ok_and(f64::is_finite) {
                     xml.push_str(&format!(
                         "\n            <c r=\"{}\"><v>{}</v></c>",
                         cell_ref, cell_value
@@ -655,22 +736,266 @@ impl XlsxDocument {
     <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
     <Default Extension="xml" ContentType="application/xml"/>
     <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-    <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-    <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-    <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
-    <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
     <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
 </Types>"#.to_string()
     }
 
-    fn workbook_relationships_xml() -> String {
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-    <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-    <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
-</Relationships>"#.to_string()
+    fn workbook_relationships_xml(&self, parts: &[String]) -> String {
+        const BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let mut xml = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        );
+        let mut add = |id: &str, kind: &str, target: &str| {
+            xml.push_str(&format!(
+                "\n    <Relationship Id=\"{id}\" Type=\"{BASE}/{kind}\" Target=\"{target}\"/>"
+            ));
+        };
+        for (index, part) in parts.iter().enumerate() {
+            add(
+                &saved_sheet_id(index),
+                "worksheet",
+                &format!("worksheets/{part}.xml"),
+            );
+        }
+        if self.styles.is_some() {
+            add("rIdStyles", "styles", "styles.xml");
+        }
+        if self.shared_strings.is_some() {
+            add("rIdSharedStrings", "sharedStrings", "sharedStrings.xml");
+        }
+        xml.push_str("\n</Relationships>");
+        xml
     }
+}
+
+/// Key of the empty sheet that a new document starts with.
+const DEFAULT_SHEET_KEY: &str = "sheet1";
+/// Marks a sheet's `r:id` in [`XlsxDocument::workbook`] that names its key in
+/// [`XlsxDocument::worksheets`]. Saving replaces it with a relationship ID.
+const SHEET_KEY_PREFIX: &str = "worksheet:";
+
+fn content_type_override(part: &str, kind: &str) -> String {
+    format!(
+        "    <Override PartName=\"{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.{kind}+xml\"/>\n"
+    )
+}
+
+fn saved_sheet_id(index: usize) -> String {
+    format!("rIdSheet{}", index + 1)
+}
+
+struct SheetEntry {
+    name: String,
+    sheet_id: u32,
+    state: Option<String>,
+    relationship_id: String,
+}
+
+impl SheetEntry {
+    /// The key of this sheet in [`XlsxDocument::worksheets`].
+    fn key(&self) -> String {
+        match self.relationship_id.strip_prefix(SHEET_KEY_PREFIX) {
+            Some(key) => key.to_string(),
+            // Workbook XML without readable relationships: `rId2` is `sheet2`.
+            None => self.relationship_id.replacen("rId", "sheet", 1),
+        }
+    }
+}
+
+/// The `<sheets>` element of a workbook and the XML around it.
+struct SheetList<'a> {
+    before: &'a str,
+    /// Namespace prefix of the workbook elements, including the colon.
+    prefix: String,
+    entries: Vec<SheetEntry>,
+    after: &'a str,
+}
+
+impl<'a> SheetList<'a> {
+    fn parse(workbook: &'a str) -> Result<Self> {
+        let mut reader = Reader::from_str(workbook);
+        let mut buf = Vec::new();
+        let mut start = None;
+        let mut prefix = String::new();
+        let mut entries = Vec::new();
+
+        loop {
+            let position = reader.buffer_position() as usize;
+            let event = reader.read_event_into(&mut buf)?;
+            let end = match &event {
+                Event::Start(element) | Event::Empty(element) => {
+                    let element_name = element.name();
+                    let element_name = element_name.as_ref();
+                    let (element_prefix, local_name) = match element_name.rfind(':') {
+                        Some(colon) => element_name.split_at(colon + 1),
+                        None => ("", element_name),
+                    };
+                    if local_name == "sheets" {
+                        start = Some(position);
+                        prefix = element_prefix.to_string();
+                    } else if local_name == "sheet" && start.is_some() {
+                        entries.push(Self::parse_entry(element)?);
+                    }
+                    local_name == "sheets" && matches!(event, Event::Empty(_))
+                }
+                Event::End(element) => element.name().as_ref().rsplit(':').next() == Some("sheets"),
+                Event::Eof => {
+                    return Err(OfficeError::InvalidFormat(
+                        "The workbook has no complete sheets element".to_string(),
+                    ));
+                }
+                _ => false,
+            };
+            if end && let Some(start) = start {
+                return Ok(SheetList {
+                    before: &workbook[..start],
+                    prefix,
+                    entries,
+                    after: &workbook[reader.buffer_position() as usize..],
+                });
+            }
+            buf.clear();
+        }
+    }
+
+    fn parse_entry(element: &BytesStart<'_>) -> Result<SheetEntry> {
+        let mut entry = SheetEntry {
+            name: String::new(),
+            sheet_id: 0,
+            state: None,
+            relationship_id: String::new(),
+        };
+        for attribute in element.attributes() {
+            let (key, value) = xml_attribute(attribute)?;
+            match key.as_str() {
+                "name" => entry.name = value,
+                "sheetId" => entry.sheet_id = value.parse().unwrap_or(0),
+                "state" => entry.state = Some(value),
+                key if key.ends_with(":id") => entry.relationship_id = value,
+                _ => {}
+            }
+        }
+        Ok(entry)
+    }
+
+    fn push(&mut self, name: &str, key: &str) {
+        let highest = self.entries.iter().map(|sheet| sheet.sheet_id).max();
+        self.entries.push(SheetEntry {
+            name: name.to_string(),
+            sheet_id: highest.unwrap_or(0) + 1,
+            state: None,
+            relationship_id: format!("{SHEET_KEY_PREFIX}{key}"),
+        });
+    }
+
+    fn write(&self, relationship_id: impl Fn(usize, &SheetEntry) -> String) -> String {
+        use quick_xml::escape::escape;
+        let prefix = &self.prefix;
+        let mut xml = format!("{}<{prefix}sheets>", self.before);
+        for (index, sheet) in self.entries.iter().enumerate() {
+            let state = sheet.state.as_ref().map_or(String::new(), |state| {
+                format!(" state=\"{}\"", escape(state.as_str()))
+            });
+            xml.push_str(&format!(
+                "\n        <{prefix}sheet name=\"{}\" sheetId=\"{}\"{state} r:id=\"{}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/>",
+                escape(sheet.name.as_str()),
+                sheet.sheet_id,
+                escape(relationship_id(index, sheet)),
+            ));
+        }
+        xml.push_str(&format!("\n    </{prefix}sheets>{}", self.after));
+        xml
+    }
+}
+
+fn xml_attribute(
+    attribute: std::result::Result<Attribute<'_>, AttrError>,
+) -> Result<(String, String)> {
+    let attribute = attribute.map_err(|error| OfficeError::XmlParsing(error.into()))?;
+    let value = quick_xml::escape::unescape(attribute.value.as_ref())
+        .map_err(|error| OfficeError::XmlParsing(error.into()))?;
+    Ok((attribute.key.as_ref().to_string(), value.into_owned()))
+}
+
+/// Replaces the relationship IDs of a loaded workbook with worksheet keys.
+fn link_sheets_to_keys(workbook: &str, relationships: &str) -> Result<String> {
+    let mut targets = HashMap::new();
+    let mut reader = Reader::from_str(relationships);
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf)? {
+            Event::Start(element) | Event::Empty(element) => {
+                let attributes = element
+                    .attributes()
+                    .map(xml_attribute)
+                    .collect::<Result<HashMap<_, _>>>()?;
+                if let (Some(id), Some(target)) = (attributes.get("Id"), attributes.get("Target")) {
+                    targets.insert(id.clone(), target.clone());
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let mut sheets = SheetList::parse(workbook)?;
+    for sheet in &mut sheets.entries {
+        let key = targets
+            .get(&sheet.relationship_id)
+            .map(|target| target.strip_prefix("/xl/").unwrap_or(target))
+            .and_then(|target| target.strip_prefix("worksheets/"))
+            .and_then(|target| target.strip_suffix(".xml"))
+            .map(decode_part_name);
+        // Sheets that are not worksheets, such as chart sheets, are not kept. Their
+        // empty key matches no stored worksheet.
+        sheet.relationship_id = format!("{SHEET_KEY_PREFIX}{}", key.unwrap_or_default());
+    }
+    Ok(sheets.write(|_, sheet| sheet.relationship_id.clone()))
+}
+
+fn validate_sheet_name(name: &str) -> Result<()> {
+    let valid = !name.is_empty()
+        && name.encode_utf16().count() <= 31
+        && !name.starts_with('\'')
+        && !name.ends_with('\'')
+        && !name.contains(|c: char| "[]:*?/\\".contains(c) || c.is_control());
+    if valid {
+        return Ok(());
+    }
+    Err(OfficeError::InvalidFormat(format!(
+        "{name:?} is not a valid sheet name: use 1 to 31 characters without [ ] : * ? / \\ \
+         and without an apostrophe at either end"
+    )))
+}
+
+/// Package part names are ASCII, so everything else is percent-encoded.
+fn encode_part_name(key: &str) -> String {
+    key.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// Reverses [`encode_part_name`]; a name that is not percent-encoded stays as it is.
+fn decode_part_name(name: &str) -> String {
+    let mut bytes = Vec::with_capacity(name.len());
+    let mut rest = name.as_bytes();
+    while let Some((&first, tail)) = rest.split_first() {
+        let decoded = (first == b'%')
+            .then(|| tail.get(..2))
+            .flatten()
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        bytes.push(decoded.unwrap_or(first));
+        rest = if decoded.is_some() { &tail[2..] } else { tail };
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| name.to_string())
 }
 
 impl OfficeDocument for XlsxDocument {
@@ -685,7 +1010,10 @@ impl OfficeDocument for XlsxDocument {
 
         validate_office_format(&mut archive, &["xl/workbook.xml", "[Content_Types].xml"])?;
 
-        let workbook = read_zip_entry(&mut archive, "xl/workbook.xml")?;
+        let mut workbook = read_zip_entry(&mut archive, "xl/workbook.xml")?;
+        if let Ok(relationships) = read_zip_entry(&mut archive, "xl/_rels/workbook.xml.rels") {
+            workbook = link_sheets_to_keys(&workbook, &relationships)?;
+        }
         let shared_strings = read_zip_entry(&mut archive, "xl/sharedStrings.xml").ok();
         let styles = read_zip_entry(&mut archive, "xl/styles.xml").ok();
         let relationships = read_zip_entry(&mut archive, "_rels/.rels").ok();
@@ -706,7 +1034,8 @@ impl OfficeDocument for XlsxDocument {
             if name.starts_with("xl/worksheets/") && name.ends_with(".xml") {
                 drop(file);
                 let content = read_zip_entry(&mut archive, &name)?;
-                let sheet_name = name.replace("xl/worksheets/", "").replace(".xml", "");
+                let sheet_name =
+                    decode_part_name(&name.replace("xl/worksheets/", "").replace(".xml", ""));
                 worksheets.insert(sheet_name, content);
             }
         }
@@ -772,13 +1101,58 @@ impl OfficeDocument for XlsxDocument {
     }
 
     fn to_bytes(&self) -> Result<Vec<u8>> {
+        let sheets = self.sheets_to_save()?;
+        let mut used_parts = HashSet::new();
+        let parts: Vec<String> = sheets
+            .entries
+            .iter()
+            .map(|sheet| {
+                // Part names must differ by more than case.
+                let name = encode_part_name(&sheet.key());
+                let mut part = name.clone();
+                let mut number = 2;
+                while !used_parts.insert(part.to_lowercase()) {
+                    part = format!("{name}-{number}");
+                    number += 1;
+                }
+                part
+            })
+            .collect();
+
         let mut buf = Vec::new();
         {
             let cursor = Cursor::new(&mut buf);
             let mut zip = ZipWriter::new(cursor);
 
             zip.start_file("[Content_Types].xml", SimpleFileOptions::default())?;
-            let mut content_types = Self::default_content_types_xml();
+            let mut overrides: String = parts
+                .iter()
+                .map(|part| {
+                    content_type_override(
+                        &format!("/xl/worksheets/{part}.xml"),
+                        "spreadsheetml.worksheet",
+                    )
+                })
+                .collect();
+            for (part, name, kind) in [
+                (&self.styles, "/xl/styles.xml", "spreadsheetml.styles"),
+                (
+                    &self.shared_strings,
+                    "/xl/sharedStrings.xml",
+                    "spreadsheetml.sharedStrings",
+                ),
+                (
+                    &self.app_properties,
+                    "/docProps/app.xml",
+                    "extended-properties",
+                ),
+            ] {
+                if part.is_some() {
+                    overrides.push_str(&content_type_override(name, kind));
+                }
+            }
+            let mut content_types = Self::default_content_types_xml()
+                .replace("</Types>", &format!("{overrides}</Types>"));
             if self.has_vba_macros() {
                 content_types = content_types.replace(
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
@@ -796,10 +1170,10 @@ impl OfficeDocument for XlsxDocument {
             )?;
 
             zip.start_file("xl/workbook.xml", SimpleFileOptions::default())?;
-            zip.write_all(self.workbook.as_bytes())?;
+            zip.write_all(sheets.write(|index, _| saved_sheet_id(index)).as_bytes())?;
 
             zip.start_file("xl/_rels/workbook.xml.rels", SimpleFileOptions::default())?;
-            let mut workbook_relationships = Self::workbook_relationships_xml();
+            let mut workbook_relationships = self.workbook_relationships_xml(&parts);
             if let Some(vba) = &self.vba_project {
                 workbook_relationships = workbook_relationships.replace("</Relationships>", "<Relationship Id=\"rIdVba\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"vbaProject.bin\"/></Relationships>");
                 zip.write_all(workbook_relationships.as_bytes())?;
@@ -809,10 +1183,12 @@ impl OfficeDocument for XlsxDocument {
                 zip.write_all(workbook_relationships.as_bytes())?;
             }
 
-            for (sheet_name, worksheet_content) in &self.worksheets {
-                let path = format!("xl/worksheets/{}.xml", sheet_name);
-                zip.start_file(&path, SimpleFileOptions::default())?;
-                zip.write_all(worksheet_content.as_bytes())?;
+            for (sheet, part) in sheets.entries.iter().zip(&parts) {
+                zip.start_file(
+                    format!("xl/worksheets/{part}.xml"),
+                    SimpleFileOptions::default(),
+                )?;
+                zip.write_all(self.worksheets[&sheet.key()].as_bytes())?;
             }
 
             if let Some(shared_strings) = &self.shared_strings {

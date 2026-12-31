@@ -59,9 +59,7 @@ curl -X POST http://localhost:3030/documents \
 }
 ```
 
-For `Xlsx`, `content` is read as comma-separated rows, but spreadsheet applications
-open the file with an empty sheet; see the SDK's
-[current limits](../office-sdk/README.md#current-limits). For `Pptx`, a line that holds only
+For `Xlsx`, `content` is read as comma-separated rows. For `Pptx`, a line that holds only
 `---` starts a new slide. The split needs Unix line endings (`\n---\n`), so
 text with Windows line endings stays on one slide.
 
