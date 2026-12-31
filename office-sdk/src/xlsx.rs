@@ -1279,20 +1279,7 @@ impl OfficeDocument for XlsxDocument {
                 .iter()
                 .map(SheetEntry::key)
                 .collect();
-            if worksheets.keys().any(|key| listed.contains(key)) {
-                worksheets.retain(|key, _| listed.contains(key));
-            }
-        }
-
-        if worksheets.is_empty() {
-            worksheets.insert(STARTER_SHEET_KEY.to_string(), Self::default_worksheet_xml());
-            if let Ok(mut sheets) = SheetList::parse(&workbook) {
-                sheets.push("Sheet1", STARTER_SHEET_KEY);
-                if let Some(starter) = sheets.entries.last_mut() {
-                    starter.relationship_id = STARTER_SHEET_ID.to_string();
-                }
-                workbook = sheets.write(|_, sheet| sheet.relationship_id.clone());
-            }
+            worksheets.retain(|key, _| listed.contains(key));
         }
 
         // Parse metadata from core properties if available

@@ -392,6 +392,21 @@ fn parts_that_the_workbook_does_not_list_do_not_become_sheets() {
 }
 
 #[test]
+fn loading_a_chart_only_workbook_adds_no_worksheet() {
+    let content = r#"<sheets><sheet name="Chart" sheetId="1" r:id="chart"/></sheets>"#;
+    let targets = [("chart", "chartsheets/sheet1.xml")];
+    for parts in [&[][..], &[("sheet9.xml", "9")]] {
+        let bytes = workbook(content, &targets, parts);
+        let mut doc = XlsxDocument::from_bytes(&bytes).unwrap();
+        assert!(doc.worksheets.is_empty());
+        assert!(doc.to_bytes().is_err());
+
+        doc.add_worksheet("Data", &cells("1")).unwrap();
+        assert_eq!(names(&doc.to_bytes().unwrap()), ["Data"]);
+    }
+}
+
+#[test]
 fn namespaces_declared_on_the_sheets_element_are_kept() {
     let content = format!(
         r#"<s:sheets xmlns:s="{MAIN}"><s:sheet name="Data" sheetId="1" r:id="a"/></s:sheets>"#
