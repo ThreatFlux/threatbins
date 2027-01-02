@@ -76,8 +76,6 @@ All of them listen on `127.0.0.1:3030`.
 - **`src/error.rs`**, **`src/utils.rs`** - Error type and ZIP/XML helpers
 - **`src/bin/`** - `office-cli-simple.rs` is built as `office-cli` and `api-server.rs` as `office-api-server`
 
-`src/bin/office-cli.rs` and `src/cli/` are not part of any build target. Edit `office-cli-simple.rs` to change the CLI.
-
 All document types implement the `OfficeDocument` trait:
 
 ```rust
