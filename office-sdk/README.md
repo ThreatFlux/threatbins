@@ -322,5 +322,6 @@ cargo test --locked
 
 ## License
 
-Licensed under `MIT OR Apache-2.0`. The bundled Noto Sans font is licensed under
-the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+Licensed under either the [MIT license](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your option. The bundled Noto Sans font is licensed
+under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).

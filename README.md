@@ -122,6 +122,7 @@ changes and run `make ci` first.
 
 ## License
 
-The `office-sdk` crate is licensed under `MIT OR Apache-2.0`. The bundled Noto
-Sans font is licensed under the
+The `office-sdk` crate is licensed under either the [MIT license](office-sdk/LICENSE-MIT) or the
+[Apache License 2.0](office-sdk/LICENSE-APACHE), at your option. The bundled Noto Sans font is
+licensed under the
 [SIL Open Font License 1.1](office-sdk/assets/fonts/OFL.txt).
